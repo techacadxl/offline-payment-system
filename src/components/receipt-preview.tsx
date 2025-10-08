@@ -5,7 +5,6 @@ import { format } from "date-fns";
 
 import { ReceiptFormValues } from "@/lib/schemas";
 import { Card } from "@/components/ui/card";
-import Image from "next/image";
 
 interface ReceiptPreviewProps {
   data: ReceiptFormValues;
@@ -49,18 +48,26 @@ export const ReceiptPreview = React.forwardRef<HTMLDivElement, ReceiptPreviewPro
   );
 
   return (
-    <Card id="receipt-preview-printable" ref={ref} className="bg-white text-black p-6 sm:p-8 shadow-2xl rounded-lg w-full max-w-2xl mx-auto">
+    <Card id="receipt-preview-printable" ref={ref} className="bg-white text-black p-6 sm:p-8 rounded-lg w-full max-w-2xl mx-auto">
       <div className="border-2 border-black p-6 rounded-md">
         {/* Header */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center pb-4 border-b-2 border-black">
-          <Image 
-            src="/assets/AcadXl (3).png" 
-            alt="AcadXL Logo" 
-            width={200} 
-            height={64} 
-            className="h-16 w-auto"
-            priority
-          />
+          <div className="flex items-center bg-white p-2 rounded">
+            <img 
+              src="/assets/AcadXl (3).png" 
+              alt="AcadXL Logo" 
+              width={200} 
+              height={64} 
+              className="h-16 w-auto"
+              style={{ 
+                maxWidth: '200px', 
+                height: 'auto',
+                backgroundColor: 'white',
+                display: 'block',
+                filter: 'none'
+              }}
+            />
+          </div>
           <div className="mt-4 sm:mt-0 text-xs sm:text-right text-gray-700">
             <p className="font-bold">Corporate Office:</p>
             <p>C-38, MBS Rd, Opposite Truck Union, Rangbari, Kota, Rajasthan 324005</p>
@@ -112,12 +119,15 @@ export const ReceiptPreview = React.forwardRef<HTMLDivElement, ReceiptPreviewPro
         </div>
 
         {/* Footer */}
-        <div className="mt-16 flex justify-between items-end">
+        <div className="mt-16">
             <p className="text-xs text-gray-600 font-semibold">Kindly Keep This Receipt Safe.</p>
-            <div className="text-center">
-                <div className="w-32 h-10 border-b border-black"></div>
-                <p className="text-sm font-bold mt-1">Authorized Signature</p>
-            </div>
+        </div>
+
+        {/* System Generated Message - Bottom */}
+        <div className="mt-8 text-center">
+            <p className="text-xs text-gray-600 font-semibold italic">
+                This receipt is AcadXL System-Generated. Kindly keep it safe for future reference.
+            </p>
         </div>
       </div>
     </Card>

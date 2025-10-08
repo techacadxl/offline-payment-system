@@ -18,12 +18,14 @@ const initialValues: Omit<ReceiptFormValues, 'receiptNo'> = {
   date: new Date(),
   studentName: "",
   fatherName: "",
+  mobileNumber: "",
   class: "",
   session: `${new Date().getFullYear()}-${(new Date().getFullYear() + 1).toString().slice(2)}`,
   courseName: "",
   stream: "",
   courseStartDate: new Date(),
   paymentMode: "Online",
+  transactionId: "",
   totalFee: 10000,
   depositFee: 5000,
   description: "First installment of course fee.",
@@ -40,6 +42,7 @@ export function ReceiptGenerator() {
   
   const form = useForm<ReceiptFormValues>({
     resolver: zodResolver(receiptSchema),
+    mode: "onChange",
     defaultValues: {
       ...initialValues,
       receiptNo: '', // Set initial receiptNo to empty string
@@ -80,7 +83,11 @@ export function ReceiptGenerator() {
       const canvas = await html2canvas(input, {
         scale: 2.5,
         useCORS: true,
+        allowTaint: true,
         backgroundColor: '#ffffff',
+        logging: false,
+        imageTimeout: 15000,
+        removeContainer: true,
       });
 
       const imgData = canvas.toDataURL("image/png");
