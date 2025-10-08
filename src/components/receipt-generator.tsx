@@ -10,9 +10,14 @@ import { Download, Printer, RotateCcw } from "lucide-react";
 import { ReceiptFormValues, receiptSchema } from "@/lib/schemas";
 import { ReceiptForm } from "./receipt-form";
 import { ReceiptPreview } from "./receipt-preview";
+import { ReceiptManager } from "./receipt-manager";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { saveReceiptToFirestore } from "@/lib/receipt-service";
+import { logout } from "@/lib/auth";
+import { LogOut, Save, FileText, Database } from "lucide-react";
 
 const initialValues: Omit<ReceiptFormValues, 'receiptNo'> = {
   date: new Date(),
@@ -139,41 +144,106 @@ export function ReceiptGenerator() {
     });
   };
 
+  const handleSaveToDatabase = async () => {
+    const isFormValid = await form.trigger();
+    if (!isFormValid) {
+      toast({
+        title: "Invalid Form",
+        description: "Please fill all required fields correctly before saving.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      const formData = form.getValues();
+      await saveReceiptToFirestore(formData);
+      toast({
+        title: "Receipt Saved",
+        description: "Receipt has been successfully saved to the database.",
+      });
+    } catch (error) {
+      toast({
+        title: "Save Failed",
+        description: "Failed to save receipt to database. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleLogout = () => {
+    logout();
+    window.location.reload();
+  };
+
   return (
     <div className="container mx-auto max-w-7xl">
-      <header className="text-center mb-10">
+      <header className="text-center mb-10 relative">
+        <div className="absolute top-0 right-0">
+          <Button 
+            variant="outline" 
+            size="sm" 
+            onClick={handleLogout}
+            className="text-red-600 hover:text-red-700 hover:bg-red-50"
+          >
+            <LogOut className="w-4 h-4 mr-2" />
+            Logout
+          </Button>
+        </div>
         <h1 className="text-3xl md:text-4xl font-bold text-primary font-headline">AcadXL Fee Receipt Generator</h1>
         <p className="text-muted-foreground mt-2 text-base md:text-lg">Create, preview, and generate professional fee receipts with ease.</p>
       </header>
 
-      <div className="grid lg:grid-cols-5 gap-8 items-start">
-        <Card className="lg:col-span-2 shadow-md">
-          <CardHeader>
-            <CardTitle>Receipt Details</CardTitle>
-            <CardDescription>Fill in the student and payment information.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ReceiptForm form={form} />
-          </CardContent>
-        </Card>
+      <Tabs defaultValue="create" className="w-full">
+        <TabsList className="grid w-full grid-cols-2">
+          <TabsTrigger value="create" className="flex items-center gap-2">
+            <FileText className="w-4 h-4" />
+            Create Receipt
+          </TabsTrigger>
+          <TabsTrigger value="manage" className="flex items-center gap-2">
+            <Database className="w-4 h-4" />
+            Manage Receipts
+          </TabsTrigger>
+        </TabsList>
 
-        <div className="lg:col-span-3">
-          <div className="flex flex-wrap items-center gap-3 mb-4 sticky top-4 bg-background/80 backdrop-blur-sm p-2 rounded-lg z-10">
-            <h3 className="text-lg font-semibold mr-auto">Live Preview</h3>
-            <Button onClick={handleGeneratePdf} className="bg-gradient-to-r from-primary to-accent text-primary-foreground hover:opacity-90 transition-opacity">
-              <Download className="mr-2 h-4 w-4" /> Generate PDF
-            </Button>
-            <Button variant="outline" onClick={handlePrint}>
-              <Printer className="mr-2 h-4 w-4" /> Print
-            </Button>
-            <Button variant="destructive" size="icon" onClick={handleClearForm}>
-              <RotateCcw className="h-4 w-4" />
-              <span className="sr-only">Clear Form</span>
-            </Button>
+        <TabsContent value="create" className="mt-6">
+          <div className="grid lg:grid-cols-5 gap-8 items-start">
+            <Card className="lg:col-span-2 shadow-md">
+              <CardHeader>
+                <CardTitle>Receipt Details</CardTitle>
+                <CardDescription>Fill in the student and payment information.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ReceiptForm form={form} />
+              </CardContent>
+            </Card>
+
+            <div className="lg:col-span-3">
+              <div className="flex flex-wrap items-center gap-3 mb-4 sticky top-4 bg-background/80 backdrop-blur-sm p-2 rounded-lg z-10">
+                <h3 className="text-lg font-semibold mr-auto">Live Preview</h3>
+                <Button onClick={handleSaveToDatabase} className="bg-gradient-to-r from-green-600 to-green-700 text-white hover:opacity-90 transition-opacity">
+                  <Save className="mr-2 h-4 w-4" /> Save to Database
+                </Button>
+                <Button onClick={handleGeneratePdf} className="bg-gradient-to-r from-primary to-accent text-primary-foreground hover:opacity-90 transition-opacity">
+                  <Download className="mr-2 h-4 w-4" /> Generate PDF
+                </Button>
+                <Button variant="outline" onClick={handlePrint}>
+                  <Printer className="mr-2 h-4 w-4" /> Print
+                </Button>
+                <Button variant="destructive" size="icon" onClick={handleClearForm}>
+                  <RotateCcw className="h-4 w-4" />
+                  <span className="sr-only">Clear Form</span>
+                </Button>
+              </div>
+              <ReceiptPreview ref={receiptPreviewRef} data={form.watch()} dueFee={dueFee} />
+            </div>
           </div>
-          <ReceiptPreview ref={receiptPreviewRef} data={form.watch()} dueFee={dueFee} />
-        </div>
-      </div>
+        </TabsContent>
+
+        <TabsContent value="manage" className="mt-6">
+          <ReceiptManager />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
