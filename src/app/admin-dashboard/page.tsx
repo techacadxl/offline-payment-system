@@ -35,7 +35,11 @@ import {
   FileText,
   Save,
   X,
-  LogOut
+  LogOut,
+  Edit,
+  Trash2,
+  Menu,
+  X as XIcon
 } from "lucide-react";
 
 interface PaymentRecord {
@@ -116,6 +120,10 @@ export default function AdminEnrollmentDashboard() {
   const [isAddingCourse, setIsAddingCourse] = useState(false);
   const [courseSaveStatus, setCourseSaveStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
   const [courseSaveMessage, setCourseSaveMessage] = useState('');
+  const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
+  const [deletingEnrollment, setDeletingEnrollment] = useState<{courseId: string, enrollmentId: string} | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const handleLogout = () => {
     localStorage.removeItem('adminLoggedIn');
@@ -207,6 +215,146 @@ export default function AdminEnrollmentDashboard() {
     } else {
       setCourseSaveStatus('error');
       setCourseSaveMessage('Please fill in all required fields');
+    }
+  };
+
+  const handleEditCourse = async () => {
+    if (editingCourse && editingCourse.courseName && editingCourse.instructor && editingCourse.location && editingCourse.price) {
+      try {
+        setCourseSaveStatus('saving');
+        setCourseSaveMessage('');
+        
+        console.log('🚀 [CLIENT] Updating course data:', editingCourse);
+        
+        const response = await fetch('/api/courses', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            courseId: editingCourse.id,
+            courseData: {
+              courseName: editingCourse.courseName,
+              instructor: editingCourse.instructor,
+              location: editingCourse.location,
+              price: Number(editingCourse.price),
+              originalPrice: editingCourse.originalPrice ? Number(editingCourse.originalPrice) : null,
+              registrationFee: editingCourse.registrationFee ? Number(editingCourse.registrationFee) : null,
+              description: editingCourse.description || '',
+              duration: editingCourse.duration || '',
+              maxStudents: editingCourse.maxStudents ? Number(editingCourse.maxStudents) : 0,
+              status: editingCourse.status || 'active'
+            }
+          }),
+        });
+
+        console.log('📡 [CLIENT] API Response status:', response.status);
+        const responseData = await response.json();
+        console.log('📡 [CLIENT] API Response data:', responseData);
+
+        if (response.ok) {
+          setCourseSaveStatus('success');
+          setCourseSaveMessage('Course updated successfully!');
+          
+          // Reload courses after updating
+          await loadCourses();
+          
+          // Close form after 2 seconds
+          setTimeout(() => {
+            setEditingCourse(null);
+            setCourseSaveStatus('idle');
+            setCourseSaveMessage('');
+          }, 2000);
+        } else {
+          setCourseSaveStatus('error');
+          setCourseSaveMessage(responseData.error || 'Failed to update course');
+        }
+      } catch (error) {
+        console.error('❌ [CLIENT] Error updating course:', error);
+        setCourseSaveStatus('error');
+        setCourseSaveMessage('Network error. Please try again.');
+      }
+    } else {
+      setCourseSaveStatus('error');
+      setCourseSaveMessage('Please fill in all required fields');
+    }
+  };
+
+  const handleDeleteCourse = async (courseId: string) => {
+    try {
+      console.log('🗑️ [CLIENT] Deleting course:', courseId);
+      
+      const response = await fetch(`/api/courses?id=${courseId}`, {
+        method: 'DELETE',
+      });
+
+      console.log('📡 [CLIENT] API Response status:', response.status);
+      const responseData = await response.json();
+      console.log('📡 [CLIENT] API Response data:', responseData);
+
+      if (response.ok) {
+        // Reload courses after deleting
+        await loadCourses();
+        setDeletingCourseId(null);
+      } else {
+        alert(responseData.error || 'Failed to delete course');
+      }
+    } catch (error) {
+      console.error('❌ [CLIENT] Error deleting course:', error);
+      alert('Network error. Please try again.');
+    }
+  };
+
+  const handleDeleteEnrollment = async (courseId: string, enrollmentId: string) => {
+    try {
+      console.log('🗑️ [CLIENT] Deleting enrollment:', { courseId, enrollmentId });
+      
+      const response = await fetch(`/api/enrollments?courseId=${courseId}&enrollmentId=${enrollmentId}`, {
+        method: 'DELETE',
+      });
+
+      console.log('📡 [CLIENT] API Response status:', response.status);
+      const responseData = await response.json();
+      console.log('📡 [CLIENT] API Response data:', responseData);
+
+      if (response.ok) {
+        // Reload enrollments after deleting
+        const coursesSnapshot = await getDocs(collection(db, 'courses'));
+        const allCourses = coursesSnapshot.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }));
+        
+        const allEnrollments: any[] = [];
+        
+        for (const course of allCourses) {
+          const enrollmentsSnapshot = await getDocs(
+            collection(db, 'courses', course.id, 'enrollments')
+          );
+          
+          const courseEnrollments = enrollmentsSnapshot.docs.map(doc => ({
+            id: doc.id,
+            courseId: course.id,
+            ...doc.data()
+          }));
+          
+          allEnrollments.push(...courseEnrollments);
+        }
+        
+        allEnrollments.sort((a, b) => {
+          const dateA = a.createdAt?.toDate?.() || new Date(a.createdAt);
+          const dateB = b.createdAt?.toDate?.() || new Date(b.createdAt);
+          return dateB.getTime() - dateA.getTime();
+        });
+        
+        setPayments(allEnrollments);
+        setDeletingEnrollment(null);
+      } else {
+        alert(responseData.error || 'Failed to delete enrollment');
+      }
+    } catch (error) {
+      console.error('❌ [CLIENT] Error deleting enrollment:', error);
+      alert('Network error. Please try again.');
     }
   };
 
@@ -382,9 +530,9 @@ export default function AdminEnrollmentDashboard() {
   ];
 
   const renderEnrollments = () => (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       {/* Statistics Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
         <Card className="bg-gradient-to-r from-blue-500 to-blue-600 text-white">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Enrollments</CardTitle>
@@ -433,13 +581,13 @@ export default function AdminEnrollmentDashboard() {
       {/* Filters */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Filter className="w-5 h-5" />
+          <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
+            <Filter className="w-4 h-4 sm:w-5 sm:h-5" />
             Filters & Search
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
               <Input
@@ -492,93 +640,115 @@ export default function AdminEnrollmentDashboard() {
       {/* Payments Table */}
           <Card>
         <CardHeader>
-          <CardTitle>Enrollment Records ({filteredPayments.length})</CardTitle>
-          <CardDescription>
+          <CardTitle className="text-base sm:text-lg">Enrollment Records ({filteredPayments.length})</CardTitle>
+          <CardDescription className="text-xs sm:text-sm">
             Complete list of all student enrollments and payments
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Student</TableHead>
-                  <TableHead>Course</TableHead>
-                  <TableHead>Instructor</TableHead>
-                  <TableHead>Location</TableHead>
-                  <TableHead>Amount</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Scholarship</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredPayments.map((payment) => (
-                  <TableRow key={payment.id}>
-                    <TableCell>
-                      <div>
-                        <div className="font-medium">{payment.studentName}</div>
-                        <div className="text-sm text-gray-500">{payment.studentEmail}</div>
-                        <div className="text-sm text-gray-500">{payment.studentPhone}</div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="font-medium">{payment.courseName}</div>
-                      <div className="text-sm text-gray-500">ID: {payment.courseId}</div>
-                    </TableCell>
-                    <TableCell>{payment.courseInstructor}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <MapPin className="w-3 h-3 text-gray-400" />
-                        {payment.courseLocation}
-                </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="font-medium">{formatCurrency(payment.paymentAmount)}</div>
-                      <div className="text-sm text-gray-500">{payment.paymentCurrency}</div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="capitalize">
-                        {payment.paymentType}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary">
-                        {payment.scholarshipPercentage}%
-                      </Badge>
-                    </TableCell>
-                    <TableCell>{getStatusBadge(payment.paymentStatus)}</TableCell>
-                    <TableCell>
-                      <div className="text-sm">
-                        {formatDate(payment.paymentDate)}
-                </div>
-                    </TableCell>
-                    <TableCell>
-                      <Button variant="outline" size="sm">
-                        <Eye className="w-4 h-4 mr-1" />
-                        View
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <div className="overflow-x-auto -mx-4 sm:mx-0">
+            <div className="inline-block min-w-full align-middle">
+              <div className="overflow-hidden sm:rounded-lg">
+                <Table className="min-w-full">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="whitespace-nowrap">Student</TableHead>
+                      <TableHead className="whitespace-nowrap">Course</TableHead>
+                      <TableHead className="hidden lg:table-cell">Instructor</TableHead>
+                      <TableHead className="hidden md:table-cell">Location</TableHead>
+                      <TableHead className="whitespace-nowrap">Amount</TableHead>
+                      <TableHead className="hidden sm:table-cell">Type</TableHead>
+                      <TableHead className="hidden lg:table-cell">Scholarship</TableHead>
+                      <TableHead className="whitespace-nowrap">Status</TableHead>
+                      <TableHead className="hidden md:table-cell">Date</TableHead>
+                      <TableHead className="whitespace-nowrap">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredPayments.map((payment) => (
+                      <TableRow key={payment.id}>
+                        <TableCell>
+                          <div>
+                            <div className="font-medium">{payment.studentName}</div>
+                            <div className="text-sm text-gray-500">{payment.studentEmail}</div>
+                            <div className="text-sm text-gray-500">{payment.studentPhone}</div>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="font-medium">{payment.courseName}</div>
+                          <div className="text-sm text-gray-500">ID: {payment.courseId}</div>
+                        </TableCell>
+                        <TableCell className="hidden lg:table-cell">{payment.courseInstructor}</TableCell>
+                        <TableCell className="hidden md:table-cell">
+                          <div className="flex items-center gap-1">
+                            <MapPin className="w-3 h-3 text-gray-400" />
+                            {payment.courseLocation}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="font-medium">{formatCurrency(payment.paymentAmount)}</div>
+                          <div className="text-sm text-gray-500">{payment.paymentCurrency}</div>
+                        </TableCell>
+                        <TableCell className="hidden sm:table-cell">
+                          <Badge variant="outline" className="capitalize text-xs">
+                            {payment.paymentType}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="hidden lg:table-cell">
+                          <Badge variant="secondary" className="text-xs">
+                            {payment.scholarshipPercentage}%
+                          </Badge>
+                        </TableCell>
+                        <TableCell>{getStatusBadge(payment.paymentStatus)}</TableCell>
+                        <TableCell className="hidden md:table-cell">
+                          <div className="text-xs sm:text-sm">
+                            {formatDate(payment.paymentDate)}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex gap-1 sm:gap-2">
+                            <Button variant="outline" size="sm" className="text-xs sm:text-sm px-2 sm:px-3">
+                              <Eye className="w-3 h-3 sm:w-4 sm:h-4 sm:mr-1" />
+                              <span className="hidden sm:inline">View</span>
+                            </Button>
+                            <Button 
+                              variant="outline" 
+                              size="sm"
+                              className="border-red-500 text-red-600 hover:bg-red-50 hover:border-red-600 text-xs sm:text-sm px-2 sm:px-3"
+                              onClick={() => setDeletingEnrollment({
+                                courseId: payment.courseId,
+                                enrollmentId: payment.id
+                              })}
+                            >
+                              <Trash2 className="w-3 h-3 sm:w-4 sm:h-4 sm:mr-1" />
+                              <span className="hidden sm:inline">Remove</span>
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 
   const renderCourseManagement = () => (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
         <div>
-          <h2 className="text-2xl font-bold">Course Management</h2>
-          <p className="text-muted-foreground">Manage your courses and programs</p>
+          <h2 className="text-xl sm:text-2xl font-bold">Course Management</h2>
+          <p className="text-sm sm:text-base text-muted-foreground">Manage your courses and programs</p>
         </div>
-        <Button onClick={() => setIsAddingCourse(true)} className="bg-blue-600 hover:bg-blue-700">
+        <Button 
+          onClick={() => setIsAddingCourse(true)} 
+          className="bg-blue-600 hover:bg-blue-700 w-full sm:w-auto"
+          size="sm"
+        >
           <Plus className="w-4 h-4 mr-2" />
           Add Course
         </Button>
@@ -756,9 +926,9 @@ export default function AdminEnrollmentDashboard() {
         </Card>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
         {courses.map((course) => (
-          <Card key={course.id} className="hover:shadow-lg transition-shadow">
+          <Card key={course.id} className="hover:shadow-lg transition-shadow flex flex-col">
             <CardHeader>
               <div className="flex justify-between items-start">
                 <div>
@@ -773,45 +943,333 @@ export default function AdminEnrollmentDashboard() {
                 </Badge>
               </div>
             </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <MapPin className="w-4 h-4" />
-                {course.location}
-              </div>
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Calendar className="w-4 h-4" />
-                {course.duration}
-              </div>
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Users className="w-4 h-4" />
-                Max {course.maxStudents} students
-              </div>
-              <Separator />
-              <div className="space-y-1">
-                <div className="flex justify-between items-center">
-                  <span className="text-sm font-medium">Price:</span>
-                  <span className="text-sm font-bold">{formatCurrency(course.price)}</span>
+            <CardContent className="space-y-3 flex-1 flex flex-col">
+              <div className="flex-1 space-y-3">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <MapPin className="w-4 h-4" />
+                  {course.location}
                 </div>
-                {course.originalPrice && course.originalPrice > course.price && (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Calendar className="w-4 h-4" />
+                  {course.duration}
+                </div>
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Users className="w-4 h-4" />
+                  Max {course.maxStudents} students
+                </div>
+                <Separator />
+                <div className="space-y-1">
                   <div className="flex justify-between items-center">
-                    <span className="text-sm text-muted-foreground">Original:</span>
-                    <span className="text-sm text-muted-foreground line-through">{formatCurrency(course.originalPrice)}</span>
+                    <span className="text-sm font-medium">Price:</span>
+                    <span className="text-sm font-bold">{formatCurrency(course.price)}</span>
                   </div>
-                )}
-                {course.registrationFee && (
-                  <div className="flex justify-between items-center">
-                    <span className="text-sm text-muted-foreground">Registration:</span>
-                    <span className="text-sm text-muted-foreground">{formatCurrency(course.registrationFee)}</span>
-                  </div>
+                  {course.originalPrice && course.originalPrice > course.price && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm text-muted-foreground">Original:</span>
+                      <span className="text-sm text-muted-foreground line-through">{formatCurrency(course.originalPrice)}</span>
+                    </div>
+                  )}
+                  {course.registrationFee && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm text-muted-foreground">Registration:</span>
+                      <span className="text-sm text-muted-foreground">{formatCurrency(course.registrationFee)}</span>
+                    </div>
+                  )}
+                </div>
+                {course.description && (
+                  <p className="text-sm text-muted-foreground line-clamp-2">{course.description}</p>
                 )}
               </div>
-              {course.description && (
-                <p className="text-sm text-muted-foreground line-clamp-2">{course.description}</p>
-              )}
+              {/* Action Buttons - Always Visible */}
+              <Separator className="my-3 bg-gray-300" />
+              <div className="flex gap-2 w-full mt-4" style={{ minHeight: '44px' }}>
+                <Button 
+                  variant="outline" 
+                  size="default" 
+                  className="flex-1 bg-blue-50 border-2 border-blue-600 text-blue-700 hover:bg-blue-100 hover:border-blue-700 font-semibold shadow-sm py-2.5 px-4"
+                  onClick={() => {
+                    console.log('Edit button clicked for course:', course.id);
+                    setEditingCourse(course);
+                  }}
+                >
+                  <Edit className="w-4 h-4 mr-2" />
+                  Edit Course
+                </Button>
+                <Button 
+                  variant="outline" 
+                  size="default" 
+                  className="flex-1 bg-red-50 border-2 border-red-600 text-red-700 hover:bg-red-100 hover:border-red-700 font-semibold shadow-sm py-2.5 px-4"
+                  onClick={() => {
+                    console.log('Delete button clicked for course:', course.id);
+                    setDeletingCourseId(course.id);
+                  }}
+                >
+                  <Trash2 className="w-4 h-4 mr-2" />
+                  Delete Course
+                </Button>
+              </div>
             </CardContent>
           </Card>
         ))}
       </div>
+
+      {/* Edit Course Dialog */}
+      {editingCourse && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+            <CardHeader>
+              <CardTitle>Edit Course</CardTitle>
+              <CardDescription>Update the course details below</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="edit-courseName">Course Name *</Label>
+                  <Input
+                    id="edit-courseName"
+                    value={editingCourse.courseName}
+                    onChange={(e) => setEditingCourse({...editingCourse, courseName: e.target.value})}
+                    placeholder="Enter course name"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-instructor">Instructor *</Label>
+                  <Input
+                    id="edit-instructor"
+                    value={editingCourse.instructor}
+                    onChange={(e) => setEditingCourse({...editingCourse, instructor: e.target.value})}
+                    placeholder="Enter instructor name"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-location">Location *</Label>
+                  <Input
+                    id="edit-location"
+                    value={editingCourse.location}
+                    onChange={(e) => setEditingCourse({...editingCourse, location: e.target.value})}
+                    placeholder="Enter location"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-price">Price (₹) *</Label>
+                  <Input
+                    id="edit-price"
+                    type="number"
+                    value={editingCourse.price}
+                    onChange={(e) => setEditingCourse({...editingCourse, price: Number(e.target.value)})}
+                    placeholder="Enter course price"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-originalPrice">Original Price (₹)</Label>
+                  <Input
+                    id="edit-originalPrice"
+                    type="number"
+                    value={editingCourse.originalPrice || ''}
+                    onChange={(e) => setEditingCourse({...editingCourse, originalPrice: Number(e.target.value)})}
+                    placeholder="Enter original price"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-registrationFee">Registration Fee (₹)</Label>
+                  <Input
+                    id="edit-registrationFee"
+                    type="number"
+                    value={editingCourse.registrationFee || ''}
+                    onChange={(e) => setEditingCourse({...editingCourse, registrationFee: Number(e.target.value)})}
+                    placeholder="Enter registration fee"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-duration">Duration</Label>
+                  <Input
+                    id="edit-duration"
+                    value={editingCourse.duration}
+                    onChange={(e) => setEditingCourse({...editingCourse, duration: e.target.value})}
+                    placeholder="e.g., 12 months"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-maxStudents">Max Students</Label>
+                  <Input
+                    id="edit-maxStudents"
+                    type="number"
+                    value={editingCourse.maxStudents}
+                    onChange={(e) => setEditingCourse({...editingCourse, maxStudents: Number(e.target.value)})}
+                    placeholder="Maximum students"
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-description">Description</Label>
+                <Textarea
+                  id="edit-description"
+                  value={editingCourse.description}
+                  onChange={(e) => setEditingCourse({...editingCourse, description: e.target.value})}
+                  placeholder="Enter course description"
+                  rows={3}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-status">Status</Label>
+                <Select value={editingCourse.status} onValueChange={(value: 'active' | 'inactive') => setEditingCourse({...editingCourse, status: value})}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              
+              {/* Status Message */}
+              {courseSaveStatus !== 'idle' && (
+                <div className={`p-4 rounded-lg border ${
+                  courseSaveStatus === 'success' 
+                    ? 'bg-green-50 border-green-200 text-green-800' 
+                    : courseSaveStatus === 'error'
+                    ? 'bg-red-50 border-red-200 text-red-800'
+                    : 'bg-blue-50 border-blue-200 text-blue-800'
+                }`}>
+                  {courseSaveStatus === 'saving' && (
+                    <div className="flex items-center gap-2">
+                      <div className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                      Updating course...
+                    </div>
+                  )}
+                  {courseSaveStatus === 'success' && (
+                    <div className="flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4" />
+                      {courseSaveMessage}
+                    </div>
+                  )}
+                  {courseSaveStatus === 'error' && (
+                    <div className="flex items-center gap-2">
+                      <XCircle className="w-4 h-4" />
+                      {courseSaveMessage}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <Button 
+                  onClick={handleEditCourse} 
+                  className="bg-blue-600 hover:bg-blue-700"
+                  disabled={courseSaveStatus === 'saving'}
+                >
+                  {courseSaveStatus === 'saving' ? (
+                    <>
+                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin mr-2"></div>
+                      Updating...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4 mr-2" />
+                      Update Course
+                    </>
+                  )}
+                </Button>
+                <Button 
+                  variant="outline" 
+                  onClick={() => {
+                    setEditingCourse(null);
+                    setCourseSaveStatus('idle');
+                    setCourseSaveMessage('');
+                  }}
+                  disabled={courseSaveStatus === 'saving'}
+                >
+                  <X className="w-4 h-4 mr-2" />
+                  Cancel
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Delete Confirmation Dialog */}
+      {deletingCourseId && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <Card className="w-full max-w-md">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-red-600">
+                <Trash2 className="w-5 h-5" />
+                Delete Course
+              </CardTitle>
+              <CardDescription>
+                Are you sure you want to delete this course? This action cannot be undone.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+                <p className="text-sm text-red-800">
+                  <strong>Warning:</strong> Deleting this course will permanently remove it from your system. 
+                  All associated data will be lost.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button 
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setDeletingCourseId(null)}
+                >
+                  Cancel
+                </Button>
+                <Button 
+                  className="flex-1 bg-red-600 hover:bg-red-700"
+                  onClick={() => handleDeleteCourse(deletingCourseId)}
+                >
+                  <Trash2 className="w-4 h-4 mr-2" />
+                  Delete Course
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Delete Enrollment Confirmation Dialog */}
+      {deletingEnrollment && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <Card className="w-full max-w-md">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-red-600">
+                <Trash2 className="w-5 h-5" />
+                Remove Enrollment
+              </CardTitle>
+              <CardDescription>
+                Are you sure you want to remove this enrollment record? This action cannot be undone.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+                <p className="text-sm text-red-800">
+                  <strong>Warning:</strong> Deleting this enrollment will permanently remove the record from your system. 
+                  All payment and student information associated with this enrollment will be lost.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button 
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setDeletingEnrollment(null)}
+                >
+                  Cancel
+                </Button>
+                <Button 
+                  className="flex-1 bg-red-600 hover:bg-red-700"
+                  onClick={() => deletingEnrollment && handleDeleteEnrollment(deletingEnrollment.courseId, deletingEnrollment.enrollmentId)}
+                >
+                  <Trash2 className="w-4 h-4 mr-2" />
+                  Remove Enrollment
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   );
 
@@ -833,19 +1291,42 @@ export default function AdminEnrollmentDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex">
+    <div className="min-h-screen bg-gray-50 flex relative">
+      {/* Mobile Overlay */}
+      {sidebarOpen && (
+        <div 
+          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <div className="w-64 bg-white shadow-lg">
-        <div className="p-6">
-          <div className="flex items-center gap-3 mb-8">
-            <div className="w-10 h-10 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 rounded-xl flex items-center justify-center shadow-lg">
-              <GraduationCap className="w-6 h-6 text-white" />
-                </div>
-                <div>
-              <h1 className="text-xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">AcadXL Admin</h1>
-              <p className="text-sm text-gray-600">Management Portal</p>
-                </div>
+      <aside
+        className={`
+          fixed lg:static inset-y-0 left-0 z-50
+          w-64 bg-white shadow-lg
+          transform transition-transform duration-300 ease-in-out
+          ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+        `}
+      >
+        <div className="p-4 lg:p-6 h-full overflow-y-auto">
+          <div className="flex items-center justify-between gap-3 mb-6 lg:mb-8">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 rounded-xl flex items-center justify-center shadow-lg">
+                <GraduationCap className="w-6 h-6 text-white" />
               </div>
+              <div className="hidden sm:block">
+                <h1 className="text-xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">AcadXL Admin</h1>
+                <p className="text-sm text-gray-600">Management Portal</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setSidebarOpen(false)}
+              className="lg:hidden p-2 rounded-lg hover:bg-gray-100"
+            >
+              <XIcon className="w-5 h-5 text-gray-600" />
+            </button>
+          </div>
 
           <nav className="space-y-2">
             {sidebarItems.map((item) => {
@@ -853,55 +1334,76 @@ export default function AdminEnrollmentDashboard() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setSidebarOpen(false); // Close sidebar on mobile after selection
+                  }}
                   className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
                     activeTab === item.id
                       ? 'bg-blue-50 text-blue-700 border border-blue-200'
                       : 'text-gray-700 hover:bg-gray-50'
                   }`}
                 >
-                  <Icon className="w-5 h-5" />
-                  {item.label}
+                  <Icon className="w-5 h-5 flex-shrink-0" />
+                  <span className="truncate">{item.label}</span>
                 </button>
               );
             })}
           </nav>
         </div>
-                </div>
+      </aside>
 
       {/* Main Content */}
-      <div className="flex-1">
+      <div className="flex-1 min-w-0 lg:ml-0">
         {/* Header */}
-        <header className="bg-white shadow-sm border-b">
-          <div className="px-6 py-4">
-            <div className="flex justify-between items-center">
-                   <div>
-                     <h1 className="text-2xl font-bold text-gray-900">
-                       {activeTab === 'enrollments' && 'Enrollment Management'}
-                       {activeTab === 'courses' && 'Course Management'}
-                       {activeTab === 'students' && 'Student Management'}
-                       {activeTab === 'reports' && 'Reports & Analytics'}
-                       {activeTab === 'settings' && 'Settings'}
-                     </h1>
-                     <p className="text-sm text-gray-600">Manage your academy operations</p>
-                   </div>
-                   <div className="flex gap-3">
-                     {activeTab === 'enrollments' && (
-                       <Button onClick={exportToCSV} className="bg-green-600 hover:bg-green-700 text-white">
-                         <Download className="w-4 h-4 mr-2" />
-                         Export CSV
-                       </Button>
-                     )}
-                     <Button onClick={handleLogout} variant="outline" className="border-red-300 text-red-600 hover:bg-red-50">
-                       <LogOut className="w-4 h-4 mr-2" />
-                       Logout
-                     </Button>
-                   </div>
+        <header className="bg-white shadow-sm border-b sticky top-0 z-30">
+          <div className="px-4 sm:px-6 py-4">
+            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setSidebarOpen(true)}
+                  className="lg:hidden p-2 rounded-lg hover:bg-gray-100"
+                >
+                  <Menu className="w-5 h-5 text-gray-600" />
+                </button>
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-bold text-gray-900">
+                    {activeTab === 'enrollments' && 'Enrollment Management'}
+                    {activeTab === 'courses' && 'Course Management'}
+                    {activeTab === 'students' && 'Student Management'}
+                    {activeTab === 'reports' && 'Reports & Analytics'}
+                    {activeTab === 'settings' && 'Settings'}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-gray-600">Manage your academy operations</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 sm:gap-3">
+                {activeTab === 'enrollments' && (
+                  <Button 
+                    onClick={exportToCSV} 
+                    className="bg-green-600 hover:bg-green-700 text-white text-sm sm:text-base"
+                    size="sm"
+                  >
+                    <Download className="w-4 h-4 mr-2" />
+                    <span className="hidden sm:inline">Export CSV</span>
+                    <span className="sm:hidden">Export</span>
+                  </Button>
+                )}
+                <Button 
+                  onClick={handleLogout} 
+                  variant="outline" 
+                  className="border-red-300 text-red-600 hover:bg-red-50 text-sm sm:text-base"
+                  size="sm"
+                >
+                  <LogOut className="w-4 h-4 mr-2" />
+                  <span className="hidden sm:inline">Logout</span>
+                </Button>
+              </div>
             </div>
           </div>
         </header>
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           {renderContent()}
         </div>
       </div>

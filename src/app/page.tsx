@@ -26,6 +26,8 @@ import {
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { RazorpayService, generateReceiptId } from '@/lib/payment-service';
+import { storage } from '@/lib/firebase';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 
 interface Course {
   id: string;
@@ -34,6 +36,7 @@ interface Course {
   location: string;
   price: number;
   originalPrice?: number;
+  registrationFee?: number;
   duration?: string;
   maxStudents?: number;
   rating?: number;
@@ -70,6 +73,20 @@ export default function Home() {
     paymentType: string;
     paymentId: string;
   } | null>(null);
+  
+  // Document upload states
+  const [showDocumentUpload, setShowDocumentUpload] = useState(false);
+  const [uploadingDocuments, setUploadingDocuments] = useState(false);
+  const [documents, setDocuments] = useState({
+    aadharFront: null as File | null,
+    aadharBack: null as File | null,
+    passportPhoto: null as File | null,
+  });
+  const [uploadProgress, setUploadProgress] = useState({
+    aadharFront: false,
+    aadharBack: false,
+    passportPhoto: false,
+  });
 
   // Utility function for consistent number formatting
   const formatNumber = (num: number): string => {
@@ -88,8 +105,24 @@ export default function Home() {
 
   // Calculate final price with scholarship and payment type
   const calculateFinalPrice = (course: Course, scholarshipAmount: string, paymentType: 'full' | 'registration') => {
-    const basePrice = course.price || 0;
-    const registrationFee = typeof (course as any).registrationFee === 'number' ? (course as any).registrationFee : 20000;
+    const basePrice = Number(course.price) || 0;
+    
+    // If registrationFee is null or not set, use the full course price as registration fee
+    // Otherwise use the specified registration fee
+    let registrationFee;
+    if (course.registrationFee !== null && course.registrationFee !== undefined && course.registrationFee > 0) {
+      registrationFee = Number(course.registrationFee);
+    } else {
+      // If no registration fee is set, treat full price as registration fee
+      registrationFee = basePrice;
+    }
+    
+    console.log('💰 Price Calculation for:', course.courseName, {
+      basePrice,
+      registrationFee,
+      courseRegistrationFee: course.registrationFee,
+      paymentType
+    });
     
     if (paymentType === 'registration') {
       return registrationFee;
@@ -107,8 +140,17 @@ export default function Home() {
 
   // Calculate remaining amount after registration fee
   const calculateRemainingAmount = (course: Course) => {
-    const basePrice = course.price || 0;
-    const registrationFee = typeof (course as any).registrationFee === 'number' ? (course as any).registrationFee : 20000;
+    const basePrice = Number(course.price) || 0;
+    
+    // If registrationFee is null or not set, remaining amount is 0 (full price is registration fee)
+    let registrationFee;
+    if (course.registrationFee !== null && course.registrationFee !== undefined && course.registrationFee > 0) {
+      registrationFee = Number(course.registrationFee);
+    } else {
+      // If no registration fee is set, full price is registration fee, so remaining is 0
+      registrationFee = basePrice;
+    }
+    
     return Math.max(0, basePrice - registrationFee);
   };
 
@@ -430,7 +472,7 @@ export default function Home() {
 
           if (successResponse.ok) {
             const result = await successResponse.json();
-            setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed. Payment ID: ${result.paymentId}`);
+            setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed. Payment ID: ${result.enrollmentId}`);
             
             // Store success data before clearing form
             setSuccessData({
@@ -443,7 +485,7 @@ export default function Home() {
               },
               scholarshipAmount,
               paymentType,
-              paymentId: result.paymentId
+              paymentId: result.enrollmentId || result.paymentId || paymentResponse.razorpay_payment_id
             });
             
             setPaymentSuccess(true);
@@ -521,30 +563,106 @@ export default function Home() {
     }
   };
 
+  const handleDocumentUpload = async () => {
+    if (!successData || !documents.aadharFront || !documents.aadharBack || !documents.passportPhoto) {
+      alert('Please upload all required documents');
+      return;
+    }
+
+    setUploadingDocuments(true);
+    try {
+      const docEnrollmentId = successData.paymentId || successData.paymentDetails.orderId;
+      const studentEmail = successData.studentDetails.email.replace(/[^a-zA-Z0-9]/g, '_');
+      const uploadPath = `enrollments/${docEnrollmentId}/${studentEmail}`;
+
+      // Upload Aadhar Front
+      const aadharFrontRef = ref(storage, `${uploadPath}/aadhar_front_${Date.now()}.${documents.aadharFront.name.split('.').pop()}`);
+      await uploadBytes(aadharFrontRef, documents.aadharFront);
+      const aadharFrontUrl = await getDownloadURL(aadharFrontRef);
+
+      // Upload Aadhar Back
+      const aadharBackRef = ref(storage, `${uploadPath}/aadhar_back_${Date.now()}.${documents.aadharBack.name.split('.').pop()}`);
+      await uploadBytes(aadharBackRef, documents.aadharBack);
+      const aadharBackUrl = await getDownloadURL(aadharBackRef);
+
+      // Upload Passport Photo
+      const passportPhotoRef = ref(storage, `${uploadPath}/passport_photo_${Date.now()}.${documents.passportPhoto.name.split('.').pop()}`);
+      await uploadBytes(passportPhotoRef, documents.passportPhoto);
+      const passportPhotoUrl = await getDownloadURL(passportPhotoRef);
+
+      // Save document URLs to enrollment record
+      const response = await fetch('/api/enrollments/update-documents', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          enrollmentId: docEnrollmentId,
+          courseId: successData.courseDetails.id,
+          documents: {
+            aadharFront: aadharFrontUrl,
+            aadharBack: aadharBackUrl,
+            passportPhoto: passportPhotoUrl,
+          },
+        }),
+      });
+
+      if (response.ok) {
+        alert('Documents uploaded successfully!');
+        setShowDocumentUpload(false);
+        setDocuments({ aadharFront: null, aadharBack: null, passportPhoto: null });
+      } else {
+        const errorData = await response.json();
+        alert(errorData.error || 'Failed to save document URLs');
+      }
+    } catch (error: any) {
+      console.error('❌ Document Upload Error:', error);
+      alert('Failed to upload documents. Please try again.');
+    } finally {
+      setUploadingDocuments(false);
+    }
+  };
+
   // Fetch courses from Firebase
   useEffect(() => {
     const fetchCourses = async () => {
       try {
+        console.log('🔄 Fetching courses from API...');
         const response = await fetch('/api/courses');
-        const data = await response.json();
+        console.log('📡 API Response status:', response.status);
         
-        if (data.courses && Array.isArray(data.courses)) {
+        if (!response.ok) {
+          throw new Error(`API returned ${response.status}`);
+        }
+        
+        const data = await response.json();
+        console.log('📦 API Response data:', data);
+        
+        if (data.courses && Array.isArray(data.courses) && data.courses.length > 0) {
+          console.log(`✅ Found ${data.courses.length} courses`);
           // Transform Firebase data to match our interface
-          const transformedCourses = data.courses.map((course: any) => ({
-            id: course.id,
-            courseName: course.courseName || 'Course Name',
-            instructor: course.instructor || 'Instructor',
-            location: course.location || 'Location',
-            price: course.price || 0,
-            originalPrice: course.originalPrice || null,
-            duration: course.duration || 'Duration',
-            maxStudents: course.maxStudents || 0,
-            rating: course.rating || 4.5,
-            badge: course.badge || 'Available',
-            description: course.description || ''
-          }));
+          const transformedCourses = data.courses.map((course: any) => {
+            console.log('📚 Processing course:', course.courseName, 'Price:', course.price, 'Registration Fee:', course.registrationFee);
+            return {
+              id: course.id,
+              courseName: course.courseName || 'Course Name',
+              instructor: course.instructor || 'Instructor',
+              location: course.location || 'Location',
+              price: Number(course.price) || 0,
+              originalPrice: course.originalPrice ? Number(course.originalPrice) : null,
+              registrationFee: course.registrationFee ? Number(course.registrationFee) : null,
+              duration: course.duration || 'Duration',
+              maxStudents: course.maxStudents ? Number(course.maxStudents) : 0,
+              rating: course.rating || 4.5,
+              badge: course.badge || 'Available',
+              description: course.description || ''
+            };
+          });
           
           setCourses(transformedCourses);
+        } else if (data.error) {
+          console.error('❌ API Error:', data.error);
+          throw new Error(data.error || 'Failed to fetch courses');
         } else {
           // Fallback to dummy data if API fails
           setCourses([
@@ -1014,7 +1132,18 @@ export default function Home() {
                         const val = e.target.value;
                         setStudentDetails(prev => ({ ...prev, email: val }));
                         
-                        // Show loading immediately if email looks valid
+                        // Skip auto-fetch for Margdarshan courses - manual entry only
+                        const isMargdarshan = selectedCourse?.courseName?.toLowerCase().includes('margdarshan');
+                        
+                        if (isMargdarshan) {
+                          // For Margdarshan, don't auto-fetch - manual entry only
+                          setScholarshipLoading(false);
+                          setLearnerPercentage(null);
+                          setLearnerVerified(false);
+                          return;
+                        }
+                        
+                        // Show loading immediately if email looks valid (only for non-Margdarshan courses)
                         if (val && val.includes('@')) {
                           setScholarshipLoading(true);
                           setLearnerPercentage(null);
@@ -1026,7 +1155,9 @@ export default function Home() {
                           fetchLearnerAndMatch(val);
                         }, 200);
                       }}
-                      placeholder="Enter learner email to auto-fetch details"
+                      placeholder={selectedCourse?.courseName?.toLowerCase().includes('margdarshan') 
+                        ? "Enter your email address" 
+                        : "Enter learner email to auto-fetch details"}
                       className={`h-11 text-sm pr-10 ${learnerVerified ? 'border-green-500 focus:border-green-600' : 'border-gray-300 focus:border-orange-500'} focus:ring-orange-500`}
                       required
                     />
@@ -1041,34 +1172,41 @@ export default function Home() {
                       </span>
                     )}
                   </div>
-                  {scholarshipLoading && (
-                    <p className="text-xs text-blue-600 flex items-center gap-1">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Fetching learner data and test scores...
-                    </p>
-                  )}
-                  {!scholarshipLoading && (
-                    <p className="text-xs text-gray-500">Email add karte hi naam, mobile, test score aur scholarship auto-fill ho jayegi.</p>
-                  )}
-                  <div className="mt-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => fetchLearnerAndMatch(studentDetails.email)}
-                      disabled={!studentDetails.email || scholarshipLoading}
-                      className="text-xs"
-                    >
-                      {scholarshipLoading ? (
-                        <>
-                          <Loader2 className="w-3 h-3 mr-1 animate-spin" />
-                          Fetching...
-                        </>
-                      ) : (
-                        '🔄 Re-fetch Data'
+                  {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                    <>
+                      {scholarshipLoading && (
+                        <p className="text-xs text-blue-600 flex items-center gap-1">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          Fetching learner data and test scores...
+                        </p>
                       )}
-                    </Button>
-                  </div>
+                      {!scholarshipLoading && (
+                        <p className="text-xs text-gray-500">Email add karte hi naam, mobile, test score aur scholarship auto-fill ho jayegi.</p>
+                      )}
+                      <div className="mt-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => fetchLearnerAndMatch(studentDetails.email)}
+                          disabled={!studentDetails.email || scholarshipLoading}
+                          className="text-xs"
+                        >
+                          {scholarshipLoading ? (
+                            <>
+                              <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                              Fetching...
+                            </>
+                          ) : (
+                            '🔄 Re-fetch Data'
+                          )}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                  {selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                    <p className="text-xs text-gray-500">Please enter your details manually. Auto-fetch is not available for this course.</p>
+                  )}
                 </div>
 
                 {/* Editable fields (can be auto-filled or manually entered) */}
@@ -1097,7 +1235,7 @@ export default function Home() {
                 <div className="space-y-2 md:col-span-2">
                   <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">
                     Scholarship Percentage (%)
-                    {learnerPercentage && learnerPercentage !== 'N/A' && (
+                    {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && learnerPercentage && learnerPercentage !== 'N/A' && (
                       <span className="ml-2 text-xs text-gray-500">(Auto-filled - Read only)</span>
                     )}
                   </Label>
@@ -1107,39 +1245,64 @@ export default function Home() {
                       type="number" 
                       value={scholarshipAmount} 
                       onChange={(e) => setScholarshipAmount(e.target.value)} 
-                      placeholder={scholarshipLoading ? "Fetching test score..." : "Auto-filled from test score"} 
-                      className={`h-11 text-sm pr-10 ${learnerPercentage && learnerPercentage !== 'N/A' ? 'bg-green-50 cursor-not-allowed' : ''}`}
+                      placeholder={
+                        selectedCourse?.courseName?.toLowerCase().includes('margdarshan')
+                          ? "Enter scholarship percentage manually (0-100)"
+                          : (scholarshipLoading ? "Fetching test score..." : "Auto-filled from test score")
+                      }
+                      className={`h-11 text-sm pr-10 ${
+                        !selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && 
+                        learnerPercentage && learnerPercentage !== 'N/A' 
+                          ? 'bg-green-50 cursor-not-allowed' 
+                          : ''
+                      }`}
                       min="0" 
                       max="100" 
                       step="1"
-                      disabled={scholarshipLoading || (learnerPercentage !== null && learnerPercentage !== 'N/A')}
-                      readOnly={learnerPercentage !== null && learnerPercentage !== 'N/A'}
+                      disabled={
+                        selectedCourse?.courseName?.toLowerCase().includes('margdarshan')
+                          ? false
+                          : (scholarshipLoading || (learnerPercentage !== null && learnerPercentage !== 'N/A'))
+                      }
+                      readOnly={
+                        selectedCourse?.courseName?.toLowerCase().includes('margdarshan')
+                          ? false
+                          : (learnerPercentage !== null && learnerPercentage !== 'N/A')
+                      }
                     />
-                    {scholarshipLoading && (
-                      <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                        <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
-                      </div>
-                    )}
-                    {!scholarshipLoading && learnerPercentage && learnerPercentage !== 'N/A' && (
-                      <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                        <CheckCircle className="w-4 h-4 text-green-500" />
-                      </div>
+                    {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                      <>
+                        {scholarshipLoading && (
+                          <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                            <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                          </div>
+                        )}
+                        {!scholarshipLoading && learnerPercentage && learnerPercentage !== 'N/A' && (
+                          <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                            <CheckCircle className="w-4 h-4 text-green-500" />
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
-                  {scholarshipLoading && (
-                    <div className="text-xs text-blue-600 flex items-center gap-1">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Fetching test score from database...
-                    </div>
-                  )}
-                  {!scholarshipLoading && learnerPercentage && (
-                    <div className="text-xs text-gray-600">
-                      {learnerPercentage === 'N/A' ? (
-                        <span className="text-orange-600">⚠️ No test score found for this email</span>
-                      ) : (
-                        <span className="text-green-600">✅ Test score found: {learnerPercentage} {lastMatchedReportTest && `(from ${lastMatchedReportTest})`}</span>
+                  {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                    <>
+                      {scholarshipLoading && (
+                        <div className="text-xs text-blue-600 flex items-center gap-1">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          Fetching test score from database...
+                        </div>
                       )}
-                    </div>
+                      {!scholarshipLoading && learnerPercentage && (
+                        <div className="text-xs text-gray-600">
+                          {learnerPercentage === 'N/A' ? (
+                            <span className="text-orange-600">⚠️ No test score found for this email</span>
+                          ) : (
+                            <span className="text-green-600">✅ Test score found: {learnerPercentage} {lastMatchedReportTest && `(from ${lastMatchedReportTest})`}</span>
+                          )}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -1176,7 +1339,11 @@ export default function Home() {
                       <label htmlFor="registration-payment" className="flex-1 flex justify-between items-center cursor-pointer">
                         <span className="font-bold text-gray-900">Pay Registration Fee</span>
                         <span className="text-xl font-black text-orange-600">
-                          ₹{formatCurrency(typeof (selectedCourse as any).registrationFee === 'number' ? (selectedCourse as any).registrationFee : 20000).replace('₹', '')}
+                          ₹{formatCurrency(
+                            (selectedCourse.registrationFee !== null && selectedCourse.registrationFee !== undefined && selectedCourse.registrationFee > 0) 
+                              ? selectedCourse.registrationFee 
+                              : selectedCourse.price
+                          ).replace('₹', '')}
                         </span>
                       </label>
                     </div>
@@ -1229,7 +1396,11 @@ export default function Home() {
                   <div className="flex justify-between items-center py-2">
                     <span className="text-gray-600 font-medium">Registration Fee</span>
                     <span className="font-bold text-gray-900">
-                      ₹{formatCurrency(typeof (selectedCourse as any).registrationFee === 'number' ? (selectedCourse as any).registrationFee : 20000).replace('₹', '')}
+                      ₹{formatCurrency(
+                        (selectedCourse.registrationFee !== null && selectedCourse.registrationFee !== undefined && selectedCourse.registrationFee > 0) 
+                          ? selectedCourse.registrationFee 
+                          : selectedCourse.price
+                      ).replace('₹', '')}
                     </span>
                   </div>
                   
@@ -1424,10 +1595,188 @@ export default function Home() {
                 Secured by Razorpay
               </div>
               <Button 
-                onClick={() => setPaymentSuccess(false)}
+                onClick={() => {
+                  setPaymentSuccess(false);
+                  setShowDocumentUpload(true);
+                }}
                 className="bg-green-600 hover:bg-green-700 text-white px-6"
               >
                 Continue
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Document Upload Dialog */}
+      <Dialog open={showDocumentUpload} onOpenChange={setShowDocumentUpload}>
+        <DialogContent className="max-w-2xl w-[95vw] max-h-[90vh] overflow-y-auto p-0 rounded-xl shadow-2xl">
+          <DialogHeader className="bg-gradient-to-r from-blue-500 to-blue-600 text-white p-6 rounded-t-xl">
+            <DialogTitle className="text-2xl font-black mb-1 flex items-center gap-3">
+              <BookOpen className="w-8 h-8" />
+              Upload Documents
+            </DialogTitle>
+            <DialogDescription className="text-blue-100 text-sm font-medium">
+              Please upload your documents to complete enrollment
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="p-6 space-y-6">
+            {/* Aadhar Front */}
+            <div className="border-2 border-gray-200 rounded-lg p-4 bg-white">
+              <Label htmlFor="aadhar-front" className="text-base font-semibold mb-2 block">
+                Id Proof Front <span className="text-red-500">*</span>
+              </Label>
+              <p className="text-sm text-gray-600 mb-4">
+                Upload 1 supported file: PDF, document, or image. Max 10 MB.
+              </p>
+              <div className="flex items-center gap-4">
+                <Input
+                  id="aadhar-front"
+                  type="file"
+                  accept="image/*,.pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      if (file.size > 10 * 1024 * 1024) {
+                        alert('File size must be less than 10 MB');
+                        return;
+                      }
+                      setDocuments(prev => ({ ...prev, aadharFront: file }));
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => document.getElementById('aadhar-front')?.click()}
+                  className="border-blue-500 text-blue-600 hover:bg-blue-50"
+                >
+                  <CreditCard className="w-4 h-4 mr-2" />
+                  {documents.aadharFront ? 'Change File' : 'Add file'}
+                </Button>
+                {documents.aadharFront && (
+                  <span className="text-sm text-gray-700">
+                    {documents.aadharFront.name}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Aadhar Back */}
+            <div className="border-2 border-gray-200 rounded-lg p-4 bg-white">
+              <Label htmlFor="aadhar-back" className="text-base font-semibold mb-2 block">
+                Id Proof Back <span className="text-red-500">*</span>
+              </Label>
+              <p className="text-sm text-gray-600 mb-4">
+                Upload 1 supported file: PDF, document, or image. Max 10 MB.
+              </p>
+              <div className="flex items-center gap-4">
+                <Input
+                  id="aadhar-back"
+                  type="file"
+                  accept="image/*,.pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      if (file.size > 10 * 1024 * 1024) {
+                        alert('File size must be less than 10 MB');
+                        return;
+                      }
+                      setDocuments(prev => ({ ...prev, aadharBack: file }));
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => document.getElementById('aadhar-back')?.click()}
+                  className="border-blue-500 text-blue-600 hover:bg-blue-50"
+                >
+                  <CreditCard className="w-4 h-4 mr-2" />
+                  {documents.aadharBack ? 'Change File' : 'Add file'}
+                </Button>
+                {documents.aadharBack && (
+                  <span className="text-sm text-gray-700">
+                    {documents.aadharBack.name}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Passport Size Photo */}
+            <div className="border-2 border-gray-200 rounded-lg p-4 bg-white">
+              <Label htmlFor="passport-photo" className="text-base font-semibold mb-2 block">
+                Passport Size Picture <span className="text-red-500">*</span>
+              </Label>
+              <p className="text-sm text-gray-600 mb-4">
+                Upload 1 supported file: PDF, document, or image. Max 10 MB.
+              </p>
+              <div className="flex items-center gap-4">
+                <Input
+                  id="passport-photo"
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      if (file.size > 10 * 1024 * 1024) {
+                        alert('File size must be less than 10 MB');
+                        return;
+                      }
+                      setDocuments(prev => ({ ...prev, passportPhoto: file }));
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => document.getElementById('passport-photo')?.click()}
+                  className="border-blue-500 text-blue-600 hover:bg-blue-50"
+                >
+                  <CreditCard className="w-4 h-4 mr-2" />
+                  {documents.passportPhoto ? 'Change File' : 'Add file'}
+                </Button>
+                {documents.passportPhoto && (
+                  <span className="text-sm text-gray-700">
+                    {documents.passportPhoto.name}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex gap-3 pt-4">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => {
+                  setShowDocumentUpload(false);
+                  setDocuments({ aadharFront: null, aadharBack: null, passportPhoto: null });
+                }}
+                disabled={uploadingDocuments}
+              >
+                Skip for Now
+              </Button>
+              <Button
+                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
+                onClick={handleDocumentUpload}
+                disabled={uploadingDocuments || !documents.aadharFront || !documents.aadharBack || !documents.passportPhoto}
+              >
+                {uploadingDocuments ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Uploading...
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-4 h-4 mr-2" />
+                    Upload Documents
+                  </>
+                )}
               </Button>
             </div>
           </div>
