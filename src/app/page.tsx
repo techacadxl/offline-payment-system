@@ -1013,22 +1013,43 @@ export default function Home() {
                       onChange={(e) => {
                         const val = e.target.value;
                         setStudentDetails(prev => ({ ...prev, email: val }));
+                        
+                        // Show loading immediately if email looks valid
+                        if (val && val.includes('@')) {
+                          setScholarshipLoading(true);
+                          setLearnerPercentage(null);
+                          setLearnerVerified(false);
+                        }
+                        
                         clearTimeout((window as any).__learnersDebounce);
                         (window as any).__learnersDebounce = setTimeout(() => {
                           fetchLearnerAndMatch(val);
-                        }, 300);
+                        }, 200);
                       }}
                       placeholder="Enter learner email to auto-fetch details"
                       className={`h-11 text-sm pr-10 ${learnerVerified ? 'border-green-500 focus:border-green-600' : 'border-gray-300 focus:border-orange-500'} focus:ring-orange-500`}
                       required
                     />
-                    {learnerVerified && (
+                    {scholarshipLoading && (
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2">
+                        <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                      </span>
+                    )}
+                    {!scholarshipLoading && learnerVerified && (
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-green-600" aria-label="verified">
                         ✓
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500">Email add karte hi naam, mobile, test score aur scholarship auto-fill ho jayegi.</p>
+                  {scholarshipLoading && (
+                    <p className="text-xs text-blue-600 flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Fetching learner data and test scores...
+                    </p>
+                  )}
+                  {!scholarshipLoading && (
+                    <p className="text-xs text-gray-500">Email add karte hi naam, mobile, test score aur scholarship auto-fill ho jayegi.</p>
+                  )}
                   <div className="mt-2">
                     <Button
                       type="button"
@@ -1074,18 +1095,25 @@ export default function Home() {
                   />
                 </div>
                 <div className="space-y-2 md:col-span-2">
-                  <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">Scholarship Percentage (%)</Label>
+                  <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">
+                    Scholarship Percentage (%)
+                    {learnerPercentage && learnerPercentage !== 'N/A' && (
+                      <span className="ml-2 text-xs text-gray-500">(Auto-filled - Read only)</span>
+                    )}
+                  </Label>
                   <div className="relative">
                     <Input 
                       id="scholarship" 
                       type="number" 
                       value={scholarshipAmount} 
                       onChange={(e) => setScholarshipAmount(e.target.value)} 
-                      placeholder="Auto-filled from test score" 
-                      className="h-11 text-sm pr-10" 
+                      placeholder={scholarshipLoading ? "Fetching test score..." : "Auto-filled from test score"} 
+                      className={`h-11 text-sm pr-10 ${learnerPercentage && learnerPercentage !== 'N/A' ? 'bg-green-50 cursor-not-allowed' : ''}`}
                       min="0" 
                       max="100" 
-                      step="1" 
+                      step="1"
+                      disabled={scholarshipLoading || (learnerPercentage !== null && learnerPercentage !== 'N/A')}
+                      readOnly={learnerPercentage !== null && learnerPercentage !== 'N/A'}
                     />
                     {scholarshipLoading && (
                       <div className="absolute right-3 top-1/2 -translate-y-1/2">
@@ -1098,7 +1126,13 @@ export default function Home() {
                       </div>
                     )}
                   </div>
-                  {learnerPercentage && (
+                  {scholarshipLoading && (
+                    <div className="text-xs text-blue-600 flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Fetching test score from database...
+                    </div>
+                  )}
+                  {!scholarshipLoading && learnerPercentage && (
                     <div className="text-xs text-gray-600">
                       {learnerPercentage === 'N/A' ? (
                         <span className="text-orange-600">⚠️ No test score found for this email</span>
