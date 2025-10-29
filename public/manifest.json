@@ -1,0 +1,16 @@
+{
+  "name": "AcadXL Student Portal",
+  "short_name": "AcadXL",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1e40af",
+  "icons": [],
+  "serviceworker": {
+    "src": "/sw.js",
+    "scope": "/",
+    "type": "classic"
+  }
+}
+
+

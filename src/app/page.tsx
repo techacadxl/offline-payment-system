@@ -1,12 +1,1404 @@
-import { ReceiptGenerator } from '@/components/receipt-generator';
-import { AuthWrapper } from '@/components/auth-wrapper';
+"use client";
+
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { 
+  BookOpen, 
+  Shield, 
+  Users, 
+  CreditCard, 
+  Award, 
+  ExternalLink,
+  Star,
+  CheckCircle,
+  ArrowRight,
+  GraduationCap,
+  MapPin,
+  Clock,
+  TrendingUp,
+  Loader2,
+  Info
+} from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useState, useEffect } from 'react';
+import { RazorpayService, generateReceiptId } from '@/lib/payment-service';
+
+interface Course {
+  id: string;
+  courseName: string;
+  instructor: string;
+  location: string;
+  price: number;
+  originalPrice?: number;
+  duration?: string;
+  maxStudents?: number;
+  rating?: number;
+  badge?: string;
+  description?: string;
+}
 
 export default function Home() {
+  const router = useRouter();
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [loading, setLoading] = useState(true);
+  
+  // Enrollment state
+  const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
+  const [studentDetails, setStudentDetails] = useState({
+    name: '',
+    email: '',
+    phone: ''
+  });
+  const [scholarshipAmount, setScholarshipAmount] = useState<string>('');
+  const [paymentType, setPaymentType] = useState<'full' | 'registration'>('registration');
+  const [paymentLoading, setPaymentLoading] = useState(false);
+  const [learnerPercentage, setLearnerPercentage] = useState<string | null>(null);
+  const [lastMatchedReportTest, setLastMatchedReportTest] = useState<string | null>(null);
+  const [learnerVerified, setLearnerVerified] = useState(false);
+  const [scholarshipLoading, setScholarshipLoading] = useState(false);
+  const [paymentSuccess, setPaymentSuccess] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
+  const [successData, setSuccessData] = useState<{
+    studentDetails: any;
+    courseDetails: any;
+    paymentDetails: any;
+    scholarshipAmount: string;
+    paymentType: string;
+    paymentId: string;
+  } | null>(null);
+
+  // Utility function for consistent number formatting
+  const formatNumber = (num: number): string => {
+    return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  };
+
+  // Format currency for display
+  const formatCurrency = (amount: number): string => {
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(amount);
+  };
+
+  // Calculate final price with scholarship and payment type
+  const calculateFinalPrice = (course: Course, scholarshipAmount: string, paymentType: 'full' | 'registration') => {
+    const basePrice = course.price || 0;
+    const registrationFee = typeof (course as any).registrationFee === 'number' ? (course as any).registrationFee : 20000;
+    
+    if (paymentType === 'registration') {
+      return registrationFee;
+    }
+    
+    // Full payment: base price minus scholarship discount
+    const remainingAmount = calculateRemainingAmount(course);
+    const scholarshipPercent = parseFloat(scholarshipAmount) || 0;
+    const scholarshipDiscount = (remainingAmount * scholarshipPercent) / 100;
+    const payableRemaining = Math.max(0, remainingAmount - scholarshipDiscount);
+    
+    // Total = registration fee + payable remaining amount
+    return registrationFee + payableRemaining;
+  };
+
+  // Calculate remaining amount after registration fee
+  const calculateRemainingAmount = (course: Course) => {
+    const basePrice = course.price || 0;
+    const registrationFee = typeof (course as any).registrationFee === 'number' ? (course as any).registrationFee : 20000;
+    return Math.max(0, basePrice - registrationFee);
+  };
+
+  // Calculate scholarship discount amount
+  const calculateScholarshipDiscount = (course: Course, scholarshipAmount: string) => {
+    const remainingAmount = calculateRemainingAmount(course);
+    const scholarshipPercent = parseFloat(scholarshipAmount) || 0;
+    return (remainingAmount * scholarshipPercent) / 100;
+  };
+
+  // Calculate payable remaining amount after scholarship
+  const calculatePayableRemaining = (course: Course, scholarshipAmount: string) => {
+    const remainingAmount = calculateRemainingAmount(course);
+    const scholarshipDiscount = calculateScholarshipDiscount(course, scholarshipAmount);
+    return Math.max(0, remainingAmount - scholarshipDiscount);
+  };
+
+  // Safely compute percentage from a report payload with many possible shapes
+  const calculateReportPercentage = (report: any): number => {
+    // 1) Trust explicit percentage if provided
+    const direct = report?.percentage ?? report?.percent;
+    if (typeof direct === 'number' && Number.isFinite(direct)) {
+      return Math.max(0, Math.min(100, Math.round(direct)));
+    }
+
+    // 2) Derive from sectionLevelReport if present
+    const slr = report?.sectionLevelReport;
+    if (slr && typeof slr === 'object') {
+      let obtainedSum = 0;
+      let totalSum = 0;
+      for (const key of Object.keys(slr)) {
+        const sec = slr[key];
+        const secObt = Number(sec?.marksObtained ?? 0);
+        const totalFromField = Number(sec?.totalSectionMarks ?? 0);
+        const totalFromMax = Number(sec?.maxQuestionsMarks ?? 0);
+        const totalFromParts = Number(sec?.sectionCorrectQuestionsMarks ?? 0)
+          + Number(sec?.sectionInCorrectQuestionsMarks ?? 0)
+          + Number(sec?.sectionSkippedQuestionsMarks ?? 0);
+        const secTotal = totalFromField || totalFromMax || totalFromParts || 0;
+        obtainedSum += Number.isFinite(secObt) ? secObt : 0;
+        totalSum += Number.isFinite(secTotal) ? secTotal : 0;
+      }
+      if (totalSum > 0) {
+        return Math.max(0, Math.min(100, Math.round((obtainedSum / totalSum) * 100)));
+      }
+    }
+
+    // 3) Fallback to top-level marks ratio
+    const obtained = Number(report?.score ?? report?.marksObtained ?? report?.marks ?? 0);
+    const total = Number(report?.totalMarks ?? report?.totalScore ?? report?.maxMarks ?? 0);
+    if (total > 0) {
+      return Math.max(0, Math.min(100, Math.round((obtained / total) * 100)));
+    }
+
+    // 4) Last resort from parts (may be approximate)
+    const partsTotal = Number(report?.correctQuestionsMarks ?? 0)
+      + Number(report?.incorrectQuestionsMarks ?? 0)
+      + Number(report?.skippedQuestionsMarks ?? 0);
+    if (partsTotal > 0) {
+      return Math.max(0, Math.min(100, Math.round((obtained / partsTotal) * 100)));
+    }
+
+    return 0;
+  };
+
+  // Fetch learners by email, then match against latest fetched reports
+  const fetchLearnerAndMatch = async (email: string) => {
+    try {
+      if (!email || !email.includes('@')) {
+        setLearnerPercentage(null);
+        setLearnerVerified(false);
+        setScholarshipLoading(false);
+        return;
+      }
+      
+      // Skip auto-fetch for Margdarshan courses
+      if (selectedCourse?.courseName?.toLowerCase().includes('margdarshan')) {
+        console.log('🚫 Skipping auto-fetch for Margdarshan course');
+        setLearnerPercentage(null);
+        setLearnerVerified(false);
+        setScholarshipLoading(false);
+        return;
+      }
+      
+      setScholarshipLoading(true);
+      console.log(`\n🔎 Looking up learner by email: ${email}`);
+      
+      // Try different email variations
+      const emailVariations = [
+        email,
+        email.toLowerCase(),
+        email.toUpperCase(),
+        email.trim()
+      ];
+      
+      let learners = null;
+      let foundEmail = null;
+      
+      // Try each email variation
+      for (const emailVar of emailVariations) {
+        console.log(`🔍 Trying email variation: ${emailVar}`);
+        const res = await fetch(`/api/learners?email=${encodeURIComponent(emailVar)}`);
+        if (!res.ok) {
+          const errorText = await res.text();
+          console.error(`❌ API error for ${emailVar}:`, errorText);
+          continue;
+        }
+        
+        const data = await res.json();
+        console.log(`📦 Response for ${emailVar}:`, data);
+        console.log(`📦 Data length for ${emailVar}:`, Array.isArray(data?.data) ? data.data.length : 0);
+        
+        if (Array.isArray(data?.data) && data.data.length > 0) {
+          learners = data;
+          foundEmail = emailVar;
+          console.log(`✅ Found data for email: ${emailVar}`);
+          break;
+        }
+      }
+      
+      if (!learners || !Array.isArray(learners?.data) || learners.data.length === 0) {
+        console.log('⚠️ No learner data found for any email variation');
+        setLearnerPercentage(null);
+        setLearnerVerified(false);
+        setScholarshipLoading(false);
+        return;
+      }
+      
+      console.log('📦 Final learners data:', learners);
+      console.log('📦 Response keys:', Object.keys(learners));
+      console.log('📦 Has data?', !!learners?.data);
+      console.log('📦 data is Array?', Array.isArray(learners?.data));
+      console.log('📦 data length:', Array.isArray(learners?.data) ? learners.data.length : 0);
+      
+      const first = Array.isArray(learners?.data) ? learners.data[0] : null;
+      console.log('👤 First learner object:', first);
+      console.log('👤 First learner keys:', first ? Object.keys(first) : 'null');
+      
+      const learnerId = first?._id || first?.id || first?.userId;
+      console.log('👤 Learner ID extracted:', learnerId);
+      if (!learnerId) {
+        console.log('⚠️ No learner ID found in the data');
+        setLearnerPercentage(null);
+        setLearnerVerified(false);
+        setScholarshipLoading(false);
+        return;
+      }
+
+      // Prefill student details if available
+      const fullName = first?.name || [first?.firstName, first?.lastName].filter(Boolean).join(' ') || first?.login || '';
+      const phoneNum = first?.mobile || first?.phone || first?.contactNumber || '';
+      console.log('👤 Extracted details:', { fullName, phoneNum, learnerId });
+      
+      setStudentDetails(prev => ({
+        name: fullName || prev.name,
+        email: foundEmail || email,
+        phone: phoneNum || prev.phone,
+      }));
+      setLearnerVerified(true);
+
+      // We will fetch tests again and pull reports for each test until a report for this learner is found
+      console.log('🔍 Fetching tests to find reports...');
+      const testsResponse = await fetch('/api/tests');
+      const testsPayload = await testsResponse.json();
+      const tests: any[] = Array.isArray(testsPayload?.data) ? testsPayload.data : [];
+      const normalized = tests.map((t: any) => ({ id: t._id || t.id, name: t.name || t.title || 'Unknown Test' }))
+        .filter(t => t.id);
+      
+      console.log('📝 Available tests:', normalized);
+
+      for (const t of normalized) {
+        console.log(`🔍 Checking reports for test: ${t.name} (ID: ${t.id})`);
+        const r = await fetch(`/api/test-reports?testId=${t.id}&limit=200`);
+        if (!r.ok) {
+          console.log(`❌ Failed to fetch reports for test ${t.id}`);
+          continue;
+        }
+        const rData = await r.json();
+        // Handle both shapes: array or { data: [...] }
+        const reports: any[] = Array.isArray(rData) ? rData : Array.isArray(rData?.data) ? rData.data : [];
+        console.log(`📊 Found ${reports.length} reports for test ${t.name}`);
+        
+        const mine = reports.find((rep: any) => {
+          const repUserId = rep.userId || rep.user_id || rep.userid || rep.user?.id;
+          console.log(`🔍 Comparing report user ID: ${repUserId} with learner ID: ${learnerId}`);
+          return repUserId === learnerId;
+        });
+        
+        if (mine) {
+          const clamped = calculateReportPercentage(mine);
+          const percent = `${clamped}%`;
+          setLearnerPercentage(percent);
+          // Auto-fill scholarship percentage input with the score value (editable by user)
+          setScholarshipAmount(String(clamped));
+          setLastMatchedReportTest(t.name);
+          setScholarshipLoading(false); // Stop loader when percentage is found
+          console.log('✅ Matched learner report:', { test: t, percent, report: mine });
+          return;
+        }
+      }
+
+      // If no report found
+      setLearnerPercentage('N/A');
+      setLastMatchedReportTest(null);
+      setScholarshipAmount('');
+      setScholarshipLoading(false);
+      console.log('⚠️ No report found for learner');
+    } catch (e) {
+      console.error('❌ Failed to match learner report:', e);
+      setLearnerPercentage(null);
+      setScholarshipLoading(false);
+    }
+  };
+
+  const handleEnrollNow = (course: Course) => {
+    setSelectedCourse(course);
+    // Always default to registration payment type
+    setPaymentType('registration');
+  };
+
+  const handlePayment = async () => {
+    if (!selectedCourse) return;
+
+    // Basic validation (button is already disabled if these are missing)
+    if (!studentDetails.name || !studentDetails.email || !studentDetails.phone) return;
+
+    setPaymentLoading(true);
+    try {
+      // Ensure Razorpay script is loaded
+      if (typeof window !== 'undefined' && !(window as any).Razorpay) {
+        await new Promise<void>((resolve, reject) => {
+          const scriptId = 'razorpay-checkout-js';
+          if (document.getElementById(scriptId)) return resolve();
+          const s = document.createElement('script');
+          s.id = scriptId;
+          s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error('Failed to load Razorpay SDK'));
+          document.body.appendChild(s);
+        });
+      }
+
+      const razorpay = RazorpayService.getInstance();
+      const finalPrice = calculateFinalPrice(selectedCourse, scholarshipAmount, paymentType);
+      
+      console.log('💰 Payment Details:', {
+        finalPrice,
+        formattedAmount: razorpay.formatAmount(finalPrice),
+        paymentType,
+        scholarshipAmount,
+        courseName: selectedCourse.courseName
+      });
+
+      // Create order on server (sanitize fields)
+      const safeDescription = `${(selectedCourse.courseName || 'Course').replace(/[^\w\s-]/g, '').slice(0, 80)} - Course Payment`;
+      const safeContact = String(studentDetails.phone || '').replace(/[^0-9]/g, '').slice(0, 15);
+
+      const order = await razorpay.createOrder({
+        amount: razorpay.formatAmount(finalPrice),
+        currency: 'INR',
+        receipt: generateReceiptId(),
+        notes: {
+          courseId: selectedCourse.id || '',
+          courseName: selectedCourse.courseName,
+          paymentType,
+          scholarshipPercent: scholarshipAmount || '0',
+          studentEmail: studentDetails.email,
+          studentName: studentDetails.name,
+        }
+      });
+
+      console.log('📋 Order Created:', order);
+
+      // Open Razorpay checkout
+      const paymentResponse = await razorpay.openCheckout({
+        amount: razorpay.formatAmount(finalPrice),
+        currency: 'INR',
+        name: 'AcadXL',
+        description: safeDescription,
+        order_id: order.id,
+        prefill: {
+          name: studentDetails.name,
+          email: studentDetails.email,
+          contact: safeContact,
+        },
+        theme: { color: '#1e40af' },
+        // Add additional options for better compatibility
+        modal: {
+          ondismiss: () => {
+            console.log('Payment modal dismissed');
+          }
+        }
+      });
+
+      const verified = await razorpay.verifyPayment(paymentResponse);
+      if (verified) {
+        // Payment successful - save to database
+        try {
+          const successResponse = await fetch('/api/payment-success', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              studentDetails,
+              courseDetails: selectedCourse,
+              paymentDetails: {
+                amount: finalPrice,
+                currency: 'INR',
+                orderId: order.id,
+              },
+              scholarshipAmount,
+              paymentType,
+              razorpayOrderId: paymentResponse.razorpay_order_id,
+              razorpayPaymentId: paymentResponse.razorpay_payment_id,
+              razorpaySignature: paymentResponse.razorpay_signature,
+            }),
+          });
+
+          if (successResponse.ok) {
+            const result = await successResponse.json();
+            setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed. Payment ID: ${result.paymentId}`);
+            
+            // Store success data before clearing form
+            setSuccessData({
+              studentDetails: { ...studentDetails },
+              courseDetails: { ...selectedCourse },
+              paymentDetails: {
+                amount: finalPrice,
+                currency: 'INR',
+                orderId: order.id,
+              },
+              scholarshipAmount,
+              paymentType,
+              paymentId: result.paymentId
+            });
+            
+            setPaymentSuccess(true);
+          } else {
+            console.error('Failed to save payment details');
+            setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed.`);
+            
+            // Store success data even if save failed
+            setSuccessData({
+              studentDetails: { ...studentDetails },
+              courseDetails: { ...selectedCourse },
+              paymentDetails: {
+                amount: finalPrice,
+                currency: 'INR',
+                orderId: order.id,
+              },
+              scholarshipAmount,
+              paymentType,
+              paymentId: 'N/A'
+            });
+            
+            setPaymentSuccess(true);
+          }
+        } catch (saveError) {
+          console.error('Error saving payment details:', saveError);
+          setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed.`);
+          
+          // Store success data even if save failed
+          setSuccessData({
+            studentDetails: { ...studentDetails },
+            courseDetails: { ...selectedCourse },
+            paymentDetails: {
+              amount: finalPrice,
+              currency: 'INR',
+              orderId: order.id,
+            },
+            scholarshipAmount,
+            paymentType,
+            paymentId: 'N/A'
+          });
+          
+          setPaymentSuccess(true);
+        }
+
+        // Clear form after storing success data
+        setSelectedCourse(null);
+        setStudentDetails({ name: '', email: '', phone: '' });
+        setScholarshipAmount('');
+        setPaymentType('full');
+        setLearnerPercentage(null);
+        setLearnerVerified(false);
+      } else {
+        // Silent failure; optionally log for debugging
+        console.warn('Payment verification failed');
+      }
+    } catch (error: any) {
+      console.error('❌ Payment Error:', error);
+      
+      // If user closed the Razorpay modal, do not show any alert
+      const message = error?.message || '';
+      if (message.toLowerCase().includes('cancelled')) {
+        console.info('Payment cancelled by user');
+      } else if (message.includes('400')) {
+        console.error('❌ Razorpay 400 Error - Check order creation parameters');
+        console.error('Error details:', {
+          message: error.message,
+          stack: error.stack
+        });
+      } else {
+        console.error('❌ Payment error:', message);
+        console.error('Full error:', error);
+      }
+    } finally {
+      setPaymentLoading(false);
+    }
+  };
+
+  // Fetch courses from Firebase
+  useEffect(() => {
+    const fetchCourses = async () => {
+      try {
+        const response = await fetch('/api/courses');
+        const data = await response.json();
+        
+        if (data.courses && Array.isArray(data.courses)) {
+          // Transform Firebase data to match our interface
+          const transformedCourses = data.courses.map((course: any) => ({
+            id: course.id,
+            courseName: course.courseName || 'Course Name',
+            instructor: course.instructor || 'Instructor',
+            location: course.location || 'Location',
+            price: course.price || 0,
+            originalPrice: course.originalPrice || null,
+            duration: course.duration || 'Duration',
+            maxStudents: course.maxStudents || 0,
+            rating: course.rating || 4.5,
+            badge: course.badge || 'Available',
+            description: course.description || ''
+          }));
+          
+          setCourses(transformedCourses);
+        } else {
+          // Fallback to dummy data if API fails
+          setCourses([
+            {
+              id: '1',
+              courseName: 'VISION 2027 - SUPER 30',
+              instructor: 'Mohit Bhargava',
+              location: 'Kota',
+              price: 135000,
+              originalPrice: 150000,
+              duration: '12 months',
+              maxStudents: 30,
+              rating: 4.9,
+              badge: 'Most Popular'
+            },
+            {
+              id: '2',
+              courseName: 'Margdarshan 1.0 Offline',
+              instructor: 'Dr. Rajesh Kumar',
+              location: 'Delhi',
+              price: 25000,
+              duration: '6 months',
+              maxStudents: 50,
+              rating: 4.8,
+              badge: 'New'
+            },
+            {
+              id: '3',
+              courseName: 'Advanced Physics Mastery',
+              instructor: 'Prof. Sarah Johnson',
+              location: 'Mumbai',
+              price: 45000,
+              originalPrice: 50000,
+              duration: '8 months',
+              maxStudents: 25,
+              rating: 4.7,
+              badge: 'Limited Seats'
+            }
+          ]);
+        }
+      } catch (error) {
+        console.error('Error fetching courses:', error);
+        // Fallback to dummy data on error
+        setCourses([
+          {
+            id: '1',
+            courseName: 'VISION 2027 - SUPER 30',
+            instructor: 'Mohit Bhargava',
+            location: 'Kota',
+            price: 135000,
+            originalPrice: 150000,
+            duration: '12 months',
+            maxStudents: 30,
+            rating: 4.9,
+            badge: 'Most Popular'
+          },
+          {
+            id: '2',
+            courseName: 'Margdarshan 1.0 Offline',
+            instructor: 'Dr. Rajesh Kumar',
+            location: 'Delhi',
+            price: 25000,
+            duration: '6 months',
+            maxStudents: 50,
+            rating: 4.8,
+            badge: 'New'
+          },
+          {
+            id: '3',
+            courseName: 'Advanced Physics Mastery',
+            instructor: 'Prof. Sarah Johnson',
+            location: 'Mumbai',
+            price: 45000,
+            originalPrice: 50000,
+            duration: '8 months',
+            maxStudents: 25,
+            rating: 4.7,
+            badge: 'Limited Seats'
+          }
+        ]);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchCourses();
+  }, []);
+
+  const stats = [
+    { label: 'Students Enrolled', value: '2,500+', icon: Users },
+    { label: 'Courses Available', value: '15+', icon: BookOpen },
+    { label: 'Success Rate', value: '95%', icon: TrendingUp },
+    { label: 'Scholarships Awarded', value: '500+', icon: Award }
+  ];
+
   return (
-    <AuthWrapper>
-      <div className="min-h-screen bg-background text-foreground p-4 sm:p-6 md:p-8">
-        <ReceiptGenerator />
-      </div>
-    </AuthWrapper>
+    <div className="min-h-screen bg-white">
+      {/* Header */}
+      <header className="bg-white border-b border-gray-100 sticky top-0 z-50 backdrop-blur-sm">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-gradient-to-r from-orange-500 to-red-500 rounded-xl flex items-center justify-center shadow-lg">
+                <BookOpen className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold text-gray-900">AcadXL Student Portal</h1>
+                <p className="text-sm text-gray-600">Course Enrollment & Payment Platform</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Shield className="w-4 h-4 text-green-600" />
+              <span className="text-sm text-green-600 font-medium">Secure Platform</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Hero Section */}
+      <section className="py-24 bg-gradient-to-br from-orange-50 via-white to-red-50 relative overflow-hidden">
+        {/* Background Elements */}
+        <div className="absolute inset-0 overflow-hidden">
+          <div className="absolute -top-40 -right-40 w-80 h-80 bg-orange-200 rounded-full opacity-20 blur-3xl"></div>
+          <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-red-200 rounded-full opacity-20 blur-3xl"></div>
+        </div>
+        
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
+          <Badge className="mb-8 bg-orange-100 text-orange-700 border-orange-200 px-6 py-3 text-sm font-semibold">
+            <Star className="w-4 h-4 mr-2" />
+            Premium Learning Experience
+          </Badge>
+          
+          <h1 className="text-6xl md:text-7xl font-bold text-orange-600 mb-8 leading-tight">
+            Transform Your Future with
+            <span className="block bg-gradient-to-r from-orange-600 to-red-600 bg-clip-text text-transparent">
+              AcadXL Learning
+            </span>
+          </h1>
+          
+          <p className="text-2xl text-gray-600 max-w-4xl mx-auto mb-6 leading-relaxed">
+            Join India's most trusted offline learning platform. Master competitive exams with 
+            <span className="font-semibold text-orange-600"> Vision 2027</span>, 
+            <span className="font-semibold text-orange-600"> Margdarshan</span>, and specialized programs 
+            designed by industry experts.
+          </p>
+
+          <p className="text-lg text-gray-500 max-w-3xl mx-auto mb-12">
+            🎯 95% Success Rate • 🏆 2,500+ Students Enrolled • 💰 Scholarship Programs Available
+          </p>
+
+          <div className="flex flex-col sm:flex-row gap-6 justify-center mb-16">
+            <Button 
+              size="lg"
+              className="bg-orange-600 hover:bg-orange-700 text-white px-10 py-4 text-xl font-bold rounded-2xl shadow-2xl hover:shadow-orange-500/25 transition-all duration-300 transform hover:-translate-y-1"
+              onClick={() => {
+                // Scroll to courses section
+                const coursesSection = document.getElementById('courses-section');
+                coursesSection?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            >
+              🚀 Start Learning Today
+              <ArrowRight className="w-6 h-6 ml-3" />
+            </Button>
+          </div>
+
+          {/* Trust Indicators */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 max-w-4xl mx-auto">
+            <div className="text-center">
+              <div className="text-3xl font-bold text-gray-900 mb-2">2,500+</div>
+              <div className="text-sm text-gray-600">Students Enrolled</div>
+            </div>
+            <div className="text-center">
+              <div className="text-3xl font-bold text-gray-900 mb-2">95%</div>
+              <div className="text-sm text-gray-600">Success Rate</div>
+            </div>
+            <div className="text-center">
+              <div className="text-3xl font-bold text-gray-900 mb-2">15+</div>
+              <div className="text-sm text-gray-600">Courses Available</div>
+            </div>
+            <div className="text-center">
+              <div className="text-3xl font-bold text-gray-900 mb-2">500+</div>
+              <div className="text-sm text-gray-600">Scholarships Awarded</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Featured Courses Section */}
+      <section id="courses-section" className="py-20 bg-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-16">
+            <h2 className="text-4xl font-bold text-orange-600 mb-4">Available Courses</h2>
+            <p className="text-xl text-gray-600">Choose the perfect course for your learning journey</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            {loading ? (
+              // Loading skeleton
+              Array.from({ length: 3 }).map((_, index) => (
+                <Card key={index} className="group border border-gray-200 shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden bg-white">
+                  <div className="animate-pulse">
+                    <div className="h-20 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700"></div>
+                    <div className="p-6">
+                      <div className="h-6 bg-gray-200 rounded mb-4"></div>
+                      <div className="space-y-3">
+                        <div className="h-4 bg-gray-200 rounded"></div>
+                        <div className="h-4 bg-gray-200 rounded"></div>
+                        <div className="h-4 bg-gray-200 rounded"></div>
+                      </div>
+                    </div>
+                  </div>
+                </Card>
+              ))
+            ) : (
+              courses.map((course) => (
+              <Card key={course.id} className="group border border-gray-200 shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden bg-white">
+                <div className="relative">
+                  <div className="h-20 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 p-4 flex flex-col justify-between">
+                    <Badge className="self-start bg-white/90 backdrop-blur-sm text-blue-700 border-blue-200 text-xs font-semibold px-2 py-1">
+                      {course.badge}
+                    </Badge>
+                    <div className="flex items-center gap-2 text-white">
+                      <Star className="w-3 h-3 fill-current" />
+                      <span className="font-semibold text-xs">{course.rating}</span>
+                    </div>
+                  </div>
+                </div>
+                
+                <CardContent className="p-6">
+                  <h3 className="text-lg font-bold text-gray-900 mb-3 group-hover:text-blue-600 transition-colors line-clamp-2">
+                    {course.courseName}
+                  </h3>
+                  
+                  <div className="space-y-2 mb-5">
+                    <div className="flex items-center gap-2 text-gray-600">
+                      <div className="w-5 h-5 bg-blue-100 rounded-full flex items-center justify-center">
+                        <GraduationCap className="w-3 h-3 text-blue-600" />
+                      </div>
+                      <span className="text-sm">{course.instructor}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-gray-600">
+                      <div className="w-5 h-5 bg-green-100 rounded-full flex items-center justify-center">
+                        <MapPin className="w-3 h-3 text-green-600" />
+                      </div>
+                      <span className="text-sm">{course.location}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-gray-600">
+                      <div className="w-5 h-5 bg-purple-100 rounded-full flex items-center justify-center">
+                        <Clock className="w-3 h-3 text-purple-600" />
+                      </div>
+                      <span className="text-sm">{course.duration}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-gray-600">
+                      <div className="w-5 h-5 bg-orange-100 rounded-full flex items-center justify-center">
+                        <Users className="w-3 h-3 text-orange-600" />
+                      </div>
+                      <span className="text-sm">Max {course.maxStudents} students</span>
+                    </div>
+                  </div>
+
+                  {/* Course Description with Green Ticks */}
+                  <div className="mb-5">
+                    <h4 className="text-sm font-semibold text-gray-700 mb-3">What You'll Get:</h4>
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-gray-600">
+                        <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
+                        <span className="text-sm">Expert-led offline classes</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-gray-600">
+                        <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
+                        <span className="text-sm">Comprehensive study material</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-gray-600">
+                        <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
+                        <span className="text-sm">Regular mock tests & assessments</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-gray-600">
+                        <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
+                        <span className="text-sm">Personalized doubt clearing sessions</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-gray-600">
+                        <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
+                        <span className="text-sm">Career guidance & mentorship</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-gray-50 rounded-lg p-4 mb-5">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-2xl font-bold text-gray-900">
+                        ₹{formatNumber(course.price)}
+                      </span>
+                      {course.originalPrice && (
+                        <span className="text-sm text-gray-500 line-through">
+                          ₹{formatNumber(course.originalPrice)}
+                        </span>
+                      )}
+                    </div>
+                    {course.originalPrice && course.originalPrice > course.price && (
+                      <div className="text-xs text-green-600 font-semibold mt-1">
+                        Save ₹{formatNumber(course.originalPrice - course.price)}
+                      </div>
+                    )}
+                  </div>
+
+                  <Button 
+                    className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold py-3 rounded-lg transition-all duration-300 shadow-md hover:shadow-lg"
+                    onClick={() => handleEnrollNow(course)}
+                  >
+                    Enroll Now
+                  </Button>
+                </CardContent>
+              </Card>
+              ))
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Features Section */}
+      <section className="py-20 bg-gray-50">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-16">
+            <h2 className="text-4xl font-bold text-gray-900 mb-4">Why Choose AcadXL?</h2>
+            <p className="text-xl text-gray-600 max-w-3xl mx-auto">
+              Experience the difference with our proven methodology and expert guidance
+            </p>
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            <Card className="border-0 shadow-lg hover:shadow-xl transition-all duration-300 group">
+              <CardContent className="p-8 text-center">
+                <div className="w-16 h-16 bg-gradient-to-r from-blue-600 to-blue-700 rounded-2xl flex items-center justify-center mx-auto mb-6 group-hover:from-blue-700 group-hover:to-blue-800 transition-all duration-300">
+                  <BookOpen className="w-8 h-8 text-white" />
+                </div>
+                <h3 className="text-xl font-bold text-gray-900 mb-3">Premium Courses</h3>
+                <p className="text-gray-600 leading-relaxed">
+                  Access to Vision 2027, Margdarshan, and other specialized programs designed by industry experts.
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="border-0 shadow-lg hover:shadow-xl transition-all duration-300 group">
+              <CardContent className="p-8 text-center">
+                <div className="w-16 h-16 bg-gradient-to-r from-orange-500 to-orange-600 rounded-2xl flex items-center justify-center mx-auto mb-6 group-hover:from-orange-600 group-hover:to-orange-700 transition-all duration-300">
+                  <Award className="w-8 h-8 text-white" />
+                </div>
+                <h3 className="text-xl font-bold text-gray-900 mb-3">Scholarship Programs</h3>
+                <p className="text-gray-600 leading-relaxed">
+                  Apply for various scholarship programs and get discounts on course fees based on your performance.
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="border-0 shadow-lg hover:shadow-xl transition-all duration-300 group">
+              <CardContent className="p-8 text-center">
+                <div className="w-16 h-16 bg-gradient-to-r from-blue-700 to-blue-800 rounded-2xl flex items-center justify-center mx-auto mb-6 group-hover:from-blue-800 group-hover:to-blue-900 transition-all duration-300">
+                  <CreditCard className="w-8 h-8 text-white" />
+                </div>
+                <h3 className="text-xl font-bold text-gray-900 mb-3">Secure Payments</h3>
+                <p className="text-gray-600 leading-relaxed">
+                  Safe and secure payment processing with Razorpay integration and instant confirmation.
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </section>
+
+      {/* CTA Section */}
+      <section className="py-20 bg-gradient-to-r from-orange-600 to-red-600">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+          <h2 className="text-4xl font-bold text-white mb-6">
+            Ready to Start Your Learning Journey?
+          </h2>
+          <p className="text-xl text-orange-100 mb-8">
+            Join thousands of students who have transformed their careers with our premium courses.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-4 justify-center">
+            <Button 
+              size="lg"
+              className="bg-white text-orange-600 hover:bg-gray-100 px-8 py-3 text-lg font-semibold rounded-xl shadow-lg"
+              onClick={() => {
+                // Scroll to courses section
+                const coursesSection = document.getElementById('courses-section');
+                coursesSection?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            >
+              Browse All Courses
+              <ArrowRight className="w-5 h-5 ml-2" />
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* Footer */}
+      <footer className="bg-gray-900 text-white py-12">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col md:flex-row justify-between items-center">
+            <div className="flex items-center gap-3 mb-6 md:mb-0">
+              <div className="w-10 h-10 bg-gradient-to-r from-orange-500 to-red-500 rounded-xl flex items-center justify-center">
+                <BookOpen className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold">AcadXL Student Portal</h3>
+                <p className="text-gray-400">Empowering education through technology</p>
+              </div>
+            </div>
+            
+            <div className="flex items-center gap-6">
+              <div className="flex items-center gap-2">
+                <CheckCircle className="w-5 h-5 text-green-400" />
+                <span className="text-sm">Secure Platform</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Shield className="w-5 h-5 text-blue-400" />
+                <span className="text-sm">SSL Protected</span>
+              </div>
+            </div>
+          </div>
+          
+          <div className="border-t border-gray-800 mt-8 pt-8 text-center">
+            <p className="text-gray-400">
+              © 2025 AcadXL. All rights reserved. | Empowering students worldwide.
+            </p>
+          </div>
+        </div>
+      </footer>
+
+      {/* Payment Popup Modal */}
+      <Dialog open={!!selectedCourse} onOpenChange={() => {
+        setSelectedCourse(null);
+        setStudentDetails({ name: '', email: '', phone: '' });
+        setScholarshipAmount('');
+        setPaymentType('full');
+      }}>
+        <DialogContent className="max-w-2xl w-[95vw] max-h-[90vh] overflow-y-auto p-0 rounded-xl shadow-2xl">
+          {/* Header */}
+          <DialogHeader className="bg-gradient-to-r from-orange-500 to-red-600 text-white p-6 rounded-t-xl">
+            <DialogTitle className="text-2xl font-black mb-1">Course Enrollment</DialogTitle>
+            <DialogDescription className="text-orange-100 text-sm font-medium">
+              🎯 {selectedCourse?.courseName}
+            </DialogDescription>
+            <p className="text-orange-50 text-xs mt-2">Complete your enrollment by providing your details.</p>
+          </DialogHeader>
+
+          <div className="p-6 space-y-6">
+            {/* Student Information Form */}
+            <div>
+              <div className="flex items-center gap-2 mb-4">
+                <Users className="w-5 h-5 text-blue-600" />
+                <h3 className="font-bold text-gray-900 text-lg">Student Information</h3>
+              </div>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Email first and primary */}
+                <div className="space-y-2 md:col-span-2">
+                  <Label htmlFor="email" className="text-sm font-medium text-gray-700">
+                    Email Address *
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id="email"
+                      type="email"
+                      value={studentDetails.email}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setStudentDetails(prev => ({ ...prev, email: val }));
+                        clearTimeout((window as any).__learnersDebounce);
+                        (window as any).__learnersDebounce = setTimeout(() => {
+                          fetchLearnerAndMatch(val);
+                        }, 300);
+                      }}
+                      placeholder="Enter learner email to auto-fetch details"
+                      className={`h-11 text-sm pr-10 ${learnerVerified ? 'border-green-500 focus:border-green-600' : 'border-gray-300 focus:border-orange-500'} focus:ring-orange-500`}
+                      required
+                    />
+                    {learnerVerified && (
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-green-600" aria-label="verified">
+                        ✓
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500">Email add karte hi naam, mobile, test score aur scholarship auto-fill ho jayegi.</p>
+                  <div className="mt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fetchLearnerAndMatch(studentDetails.email)}
+                      disabled={!studentDetails.email || scholarshipLoading}
+                      className="text-xs"
+                    >
+                      {scholarshipLoading ? (
+                        <>
+                          <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                          Fetching...
+                        </>
+                      ) : (
+                        '🔄 Re-fetch Data'
+                      )}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Editable fields (can be auto-filled or manually entered) */}
+                <div className="space-y-2">
+                  <Label htmlFor="name" className="text-sm font-medium text-gray-700">Full Name *</Label>
+                  <Input 
+                    id="name" 
+                    value={studentDetails.name} 
+                    onChange={(e) => setStudentDetails(prev => ({ ...prev, name: e.target.value }))}
+                    placeholder="Enter your full name" 
+                    className="h-11 text-sm" 
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="phone" className="text-sm font-medium text-gray-700">Mobile Number *</Label>
+                  <Input 
+                    id="phone" 
+                    value={studentDetails.phone} 
+                    onChange={(e) => setStudentDetails(prev => ({ ...prev, phone: e.target.value }))}
+                    placeholder="Enter your mobile number" 
+                    className="h-11 text-sm" 
+                    required
+                  />
+                </div>
+                <div className="space-y-2 md:col-span-2">
+                  <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">Scholarship Percentage (%)</Label>
+                  <div className="relative">
+                    <Input 
+                      id="scholarship" 
+                      type="number" 
+                      value={scholarshipAmount} 
+                      onChange={(e) => setScholarshipAmount(e.target.value)} 
+                      placeholder="Auto-filled from test score" 
+                      className="h-11 text-sm pr-10" 
+                      min="0" 
+                      max="100" 
+                      step="1" 
+                    />
+                    {scholarshipLoading && (
+                      <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                        <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                      </div>
+                    )}
+                    {!scholarshipLoading && learnerPercentage && learnerPercentage !== 'N/A' && (
+                      <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                        <CheckCircle className="w-4 h-4 text-green-500" />
+                      </div>
+                    )}
+                  </div>
+                  {learnerPercentage && (
+                    <div className="text-xs text-gray-600">
+                      {learnerPercentage === 'N/A' ? (
+                        <span className="text-orange-600">⚠️ No test score found for this email</span>
+                      ) : (
+                        <span className="text-green-600">✅ Test score found: {learnerPercentage} {lastMatchedReportTest && `(from ${lastMatchedReportTest})`}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Payment Type Selection */}
+            {selectedCourse && (
+              <div>
+                <h3 className="text-lg font-bold text-gray-900 mb-3 flex items-center gap-2">
+                  <CreditCard className="w-5 h-5 text-orange-600" />
+                  Select Payment Option
+                </h3>
+                
+                <div className="space-y-3">
+                  {/* Registration Fee Option - Always show */}
+                  <div 
+                    className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${
+                      paymentType === 'registration' 
+                        ? 'border-orange-500 bg-orange-50 shadow-md' 
+                        : 'border-gray-200 hover:border-orange-300 bg-white'
+                    }`}
+                    onClick={() => setPaymentType('registration')}
+                  >
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="radio"
+                        id="registration-payment"
+                        name="paymentType"
+                        value="registration"
+                        checked={paymentType === 'registration'}
+                        onChange={(e) => setPaymentType(e.target.value as 'full' | 'registration')}
+                        className="w-5 h-5 text-orange-600"
+                      />
+                      <label htmlFor="registration-payment" className="flex-1 flex justify-between items-center cursor-pointer">
+                        <span className="font-bold text-gray-900">Pay Registration Fee</span>
+                        <span className="text-xl font-black text-orange-600">
+                          ₹{formatCurrency(typeof (selectedCourse as any).registrationFee === 'number' ? (selectedCourse as any).registrationFee : 20000).replace('₹', '')}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                  
+                  {/* Full Payment Option */}
+                  <div 
+                    className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${
+                      paymentType === 'full' 
+                        ? 'border-orange-500 bg-orange-50 shadow-md' 
+                        : 'border-gray-200 hover:border-orange-300 bg-white'
+                    }`}
+                    onClick={() => setPaymentType('full')}
+                  >
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="radio"
+                        id="full-payment"
+                        name="paymentType"
+                        value="full"
+                        checked={paymentType === 'full'}
+                        onChange={(e) => setPaymentType(e.target.value as 'full' | 'registration')}
+                        className="w-5 h-5 text-orange-600"
+                      />
+                      <label htmlFor="full-payment" className="flex-1 flex justify-between items-center cursor-pointer">
+                        <span className="font-bold text-gray-900">Pay Full Amount</span>
+                        <span className="text-xl font-black text-orange-600">
+                          ₹{formatCurrency(calculateFinalPrice(selectedCourse, scholarshipAmount, 'full')).replace('₹', '')}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {selectedCourse && (
+              <div className="bg-gradient-to-br from-gray-50 to-slate-50 rounded-xl border-2 border-gray-200 p-5">
+                <h3 className="text-lg font-bold text-gray-900 mb-1">Payment Summary</h3>
+                {learnerPercentage && (
+                  <p className="text-sm text-gray-700 mb-3">
+                    Learner Score: <span className="font-bold text-orange-600">{learnerPercentage}</span>
+                    {lastMatchedReportTest ? (
+                      <span className="text-gray-500"> (Test: {lastMatchedReportTest})</span>
+                    ) : null}
+                  </p>
+                )}
+                
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center py-2">
+                    <span className="text-gray-600 font-medium">Registration Fee</span>
+                    <span className="font-bold text-gray-900">
+                      ₹{formatCurrency(typeof (selectedCourse as any).registrationFee === 'number' ? (selectedCourse as any).registrationFee : 20000).replace('₹', '')}
+                    </span>
+                  </div>
+                  
+                  <div className="flex justify-between items-center py-2">
+                    <span className="text-gray-600 font-medium">Remaining Amount</span>
+                    <span className="font-bold text-gray-900">
+                      ₹{formatCurrency(calculateRemainingAmount(selectedCourse)).replace('₹', '')}
+                    </span>
+                  </div>
+                  
+                  {scholarshipAmount && parseFloat(scholarshipAmount) > 0 && (
+                    <div className="flex justify-between items-center py-2 bg-green-50 rounded-lg px-3 border border-green-200">
+                      <span className="text-green-700 font-medium">Scholarship Discount</span>
+                      <span className="font-bold text-green-600">
+                        -₹{formatCurrency(calculateScholarshipDiscount(selectedCourse, scholarshipAmount)).replace('₹', '')}
+                      </span>
+                    </div>
+                  )}
+                  
+                  <div className="border-t-2 border-gray-300 pt-3 mt-3">
+                    <div className="flex justify-between items-center">
+                      <span className="text-lg font-black text-gray-900">Total Amount</span>
+                      <span className="text-2xl font-black text-orange-600">
+                        ₹{formatCurrency(calculateFinalPrice(selectedCourse, scholarshipAmount, paymentType)).replace('₹', '')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="flex gap-3 pt-2">
+              <Button
+                variant="outline"
+                className="flex-1 h-12 text-base font-semibold border-2 border-gray-300 hover:bg-gray-100 text-gray-700 rounded-lg"
+                onClick={() => {
+                  setSelectedCourse(null);
+                  setStudentDetails({ name: '', email: '', phone: '' });
+                  setScholarshipAmount('');
+                  setPaymentType('full');
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                className="flex-1 h-12 text-base font-bold bg-orange-600 hover:bg-orange-700 text-white rounded-lg shadow-md hover:shadow-lg transition-all"
+                onClick={handlePayment}
+                disabled={paymentLoading || !studentDetails.name || !studentDetails.email || !studentDetails.phone}
+              >
+                {paymentLoading ? (
+                  <>
+                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                    Processing...
+                  </>
+                ) : (
+                  <>
+                    Pay ₹{selectedCourse && formatCurrency(calculateFinalPrice(selectedCourse, scholarshipAmount, paymentType)).replace('₹', '')}
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Payment Success Modal */}
+      <Dialog open={paymentSuccess} onOpenChange={setPaymentSuccess}>
+        <DialogContent className="max-w-2xl w-[95vw] max-h-[90vh] overflow-y-auto p-0 rounded-xl shadow-2xl">
+          {/* Success Header */}
+          <DialogHeader className="bg-gradient-to-r from-green-500 to-emerald-600 text-white p-6 rounded-t-xl">
+            <DialogTitle className="text-2xl font-black mb-1 flex items-center gap-3">
+              <CheckCircle className="w-8 h-8" />
+              Payment Successful!
+            </DialogTitle>
+            <DialogDescription className="text-green-100 text-sm font-medium">
+              Your enrollment has been confirmed
+            </DialogDescription>
+          </DialogHeader>
+
+          {/* Success Content */}
+          <div className="p-6 space-y-6">
+            {/* Success Message */}
+            <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+              <div className="flex items-start gap-3">
+                <CheckCircle className="w-6 h-6 text-green-600 mt-0.5" />
+                <div>
+                  <h3 className="font-semibold text-green-900 mb-1">Enrollment Confirmed</h3>
+                  <p className="text-green-700 text-sm">{successMessage}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Student Details */}
+            <div className="bg-gray-50 rounded-lg p-4">
+              <h3 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                <Users className="w-5 h-5 text-blue-600" />
+                Student Information
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                <div>
+                  <span className="text-gray-600">Name:</span>
+                  <span className="font-medium text-gray-900 ml-2">{successData?.studentDetails?.name || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-600">Email:</span>
+                  <span className="font-medium text-gray-900 ml-2">{successData?.studentDetails?.email || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-600">Phone:</span>
+                  <span className="font-medium text-gray-900 ml-2">{successData?.studentDetails?.phone || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-600">Scholarship:</span>
+                  <span className="font-medium text-gray-900 ml-2">{successData?.scholarshipAmount || '0'}%</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Course Details */}
+            <div className="bg-gray-50 rounded-lg p-4">
+              <h3 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-purple-600" />
+                Course Information
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                <div>
+                  <span className="text-gray-600">Course:</span>
+                  <span className="font-medium text-gray-900 ml-2">{successData?.courseDetails?.courseName || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-600">Instructor:</span>
+                  <span className="font-medium text-gray-900 ml-2">{successData?.courseDetails?.instructor || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-600">Location:</span>
+                  <span className="font-medium text-gray-900 ml-2">{successData?.courseDetails?.location || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-600">Payment Type:</span>
+                  <span className="font-medium text-gray-900 ml-2 capitalize">{successData?.paymentType || 'N/A'}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Payment Details */}
+            <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
+              <h3 className="font-semibold text-orange-900 mb-3 flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-orange-600" />
+                Payment Information
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                <div>
+                  <span className="text-orange-700">Amount Paid:</span>
+                  <span className="font-medium text-orange-900 ml-2">₹{successData?.paymentDetails?.amount || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-orange-700">Currency:</span>
+                  <span className="font-medium text-orange-900 ml-2">{successData?.paymentDetails?.currency || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-orange-700">Order ID:</span>
+                  <span className="font-medium text-orange-900 ml-2 text-xs">{successData?.paymentDetails?.orderId || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-orange-700">Payment ID:</span>
+                  <span className="font-medium text-orange-900 ml-2 text-xs">{successData?.paymentId || 'N/A'}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Next Steps */}
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <h3 className="font-semibold text-blue-900 mb-2 flex items-center gap-2">
+                <ArrowRight className="w-5 h-5" />
+                What's Next?
+              </h3>
+              <ul className="text-blue-800 text-sm space-y-1">
+                <li>• You will receive a confirmation email shortly</li>
+                <li>• Course materials will be shared via email</li>
+                <li>• Contact our support team for any queries</li>
+                <li>• Welcome to AcadXL family!</li>
+              </ul>
+            </div>
+          </div>
+
+          {/* Success Footer */}
+          <div className="bg-gray-50 px-6 py-4 rounded-b-xl">
+            <div className="flex justify-between items-center">
+              <div className="text-sm text-gray-600">
+                <Shield className="w-4 h-4 inline mr-1" />
+                Secured by Razorpay
+              </div>
+              <Button 
+                onClick={() => setPaymentSuccess(false)}
+                className="bg-green-600 hover:bg-green-700 text-white px-6"
+              >
+                Continue
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }
