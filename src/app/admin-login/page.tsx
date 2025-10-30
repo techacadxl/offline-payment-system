@@ -25,7 +25,7 @@ export default function AdminLogin() {
     setError('');
 
     // Simple admin credentials check
-    if (formData.username === 'admin' && formData.password === 'admin123') {
+    if (formData.username === 'Offline Management' && formData.password === 'AcadXL##321') {
       // Store admin session (you can use localStorage or cookies)
       localStorage.setItem('adminLoggedIn', 'true');
       localStorage.setItem('adminUser', formData.username);
@@ -150,14 +150,7 @@ export default function AdminLogin() {
               </Button>
             </form>
 
-            {/* Demo Credentials */}
-            <div className="mt-8 p-4 bg-blue-50 rounded-lg border border-blue-200">
-              <h4 className="text-sm font-semibold text-blue-800 mb-2">Demo Credentials:</h4>
-              <div className="text-xs text-blue-700 space-y-1">
-                <div><strong>Username:</strong> admin</div>
-                <div><strong>Password:</strong> admin123</div>
-              </div>
-            </div>
+            {/* Credentials hint removed per requirement */}
           </CardContent>
         </Card>
 

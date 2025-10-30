@@ -64,6 +64,15 @@ interface PaymentRecord {
   paymentStatus: string;
 }
 
+interface Student extends PaymentRecord {
+  aadharFront?: string;
+  aadharBack?: string;
+  passportPhoto?: string;
+  documentsUploaded?: boolean;
+  documentsUploadedAt?: any;
+  enrollmentId?: string;
+}
+
 interface Course {
   id: string;
   courseName: string;
@@ -124,6 +133,11 @@ export default function AdminEnrollmentDashboard() {
   const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
   const [deletingEnrollment, setDeletingEnrollment] = useState<{courseId: string, enrollmentId: string} | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  
+  // Student Management states
+  const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+  const [studentSearchTerm, setStudentSearchTerm] = useState('');
+  const [studentCourseFilter, setStudentCourseFilter] = useState('all');
 
   const handleLogout = () => {
     localStorage.removeItem('adminLoggedIn');
@@ -1273,6 +1287,351 @@ export default function AdminEnrollmentDashboard() {
     </div>
   );
 
+  // Filter students based on search and filters
+  const studentsList: Student[] = payments as Student[];
+  const filteredStudents = studentsList.filter(student => {
+    const matchesSearch = 
+      student.studentName.toLowerCase().includes(studentSearchTerm.toLowerCase()) ||
+      student.studentEmail.toLowerCase().includes(studentSearchTerm.toLowerCase()) ||
+      student.studentPhone.includes(studentSearchTerm) ||
+      student.courseName.toLowerCase().includes(studentSearchTerm.toLowerCase());
+    
+    const matchesCourse = studentCourseFilter === 'all' || student.courseName === studentCourseFilter;
+    
+    return matchesSearch && matchesCourse;
+  });
+
+  const renderStudentManagement = () => {
+    const uniqueCourses = Array.from(new Set(studentsList.map(s => s.courseName))).sort();
+    
+    return (
+      <div className="space-y-6 sm:space-y-8">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h2 className="text-2xl sm:text-3xl font-bold text-gray-900">Student Management</h2>
+            <p className="text-sm text-gray-600 mt-1">View and manage all enrolled students</p>
+          </div>
+        </div>
+
+        {/* Filters */}
+        <Card>
+          <CardContent className="pt-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="student-search">Search Students</Label>
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
+                  <Input
+                    id="student-search"
+                    placeholder="Search by name, email, phone, or course..."
+                    value={studentSearchTerm}
+                    onChange={(e) => setStudentSearchTerm(e.target.value)}
+                    className="pl-10"
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="student-course-filter">Filter by Course</Label>
+                <Select value={studentCourseFilter} onValueChange={setStudentCourseFilter}>
+                  <SelectTrigger id="student-course-filter">
+                    <SelectValue placeholder="All Courses" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Courses</SelectItem>
+                    {uniqueCourses.map(course => (
+                      <SelectItem key={course} value={course}>{course}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Students List */}
+        <Card>
+          <CardHeader>
+            <CardTitle>All Students ({filteredStudents.length})</CardTitle>
+            <CardDescription>Click on any student to view detailed information</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {filteredStudents.length === 0 ? (
+              <div className="text-center py-12">
+                <Users className="w-12 h-12 text-gray-400 mx-auto mb-4" />
+                <p className="text-gray-600">No students found</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Email</TableHead>
+                      <TableHead>Phone</TableHead>
+                      <TableHead>Course</TableHead>
+                      <TableHead>Payment Status</TableHead>
+                      <TableHead>Documents</TableHead>
+                      <TableHead>Action</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredStudents.map((student) => (
+                      <TableRow key={`${student.courseId}-${student.id}`} className="cursor-pointer hover:bg-gray-50">
+                        <TableCell className="font-medium">{student.studentName}</TableCell>
+                        <TableCell>{student.studentEmail}</TableCell>
+                        <TableCell>{student.studentPhone}</TableCell>
+                        <TableCell>{student.courseName}</TableCell>
+                        <TableCell>
+                          <Badge variant={student.paymentStatus === 'success' ? 'default' : 'secondary'}>
+                            {student.paymentStatus === 'success' ? (
+                              <CheckCircle className="w-3 h-3 mr-1" />
+                            ) : (
+                              <Clock className="w-3 h-3 mr-1" />
+                            )}
+                            {student.paymentStatus}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          {student.documentsUploaded ? (
+                            <Badge variant="default" className="bg-green-600">
+                              <CheckCircle className="w-3 h-3 mr-1" />
+                              Uploaded
+                            </Badge>
+                          ) : (
+                            <Badge variant="secondary">
+                              Pending
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setSelectedStudent(student)}
+                          >
+                            <Eye className="w-4 h-4 mr-2" />
+                            View Details
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Student Detail Dialog */}
+        {selectedStudent && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+            <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto">
+              <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
+                <div>
+                  <CardTitle className="text-2xl">Student Details</CardTitle>
+                  <CardDescription className="mt-1">Complete information and documents</CardDescription>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setSelectedStudent(null)}
+                >
+                  <X className="w-5 h-5" />
+                </Button>
+              </CardHeader>
+              <CardContent className="pt-6 space-y-6">
+                {/* Student Information */}
+                <div>
+                  <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+                    <Users className="w-5 h-5 text-blue-600" />
+                    Student Information
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-sm text-gray-600">Full Name</Label>
+                      <p className="font-medium">{selectedStudent.studentName}</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Email Address</Label>
+                      <p className="font-medium">{selectedStudent.studentEmail}</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Phone Number</Label>
+                      <p className="font-medium">{selectedStudent.studentPhone}</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Enrollment ID</Label>
+                      <p className="font-medium font-mono text-sm">{selectedStudent.id}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <Separator />
+
+                {/* Course Information */}
+                <div>
+                  <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+                    <BookOpen className="w-5 h-5 text-green-600" />
+                    Course Information
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-sm text-gray-600">Course Name</Label>
+                      <p className="font-medium">{selectedStudent.courseName}</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Instructor</Label>
+                      <p className="font-medium">{selectedStudent.courseInstructor}</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Location</Label>
+                      <p className="font-medium flex items-center gap-1">
+                        <MapPin className="w-4 h-4" />
+                        {selectedStudent.courseLocation}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <Separator />
+
+                {/* Payment Information */}
+                <div>
+                  <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+                    <CreditCard className="w-5 h-5 text-purple-600" />
+                    Payment Information
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-sm text-gray-600">Payment Amount</Label>
+                      <p className="font-medium text-lg">₹{selectedStudent.paymentAmount.toLocaleString('en-IN')}</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Payment Type</Label>
+                      <p className="font-medium capitalize">{selectedStudent.paymentType}</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Scholarship Percentage</Label>
+                      <p className="font-medium">{selectedStudent.scholarshipPercentage || '0'}%</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Payment Status</Label>
+                      <Badge variant={selectedStudent.paymentStatus === 'success' ? 'default' : 'secondary'}>
+                        {selectedStudent.paymentStatus}
+                      </Badge>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Razorpay Order ID</Label>
+                      <p className="font-medium font-mono text-sm">{selectedStudent.razorpayOrderId}</p>
+                    </div>
+                    <div>
+                      <Label className="text-sm text-gray-600">Payment Date</Label>
+                      <p className="font-medium">
+                        {selectedStudent.paymentDate?.toDate 
+                          ? new Date(selectedStudent.paymentDate.toDate()).toLocaleString('en-IN')
+                          : new Date(selectedStudent.paymentDate).toLocaleString('en-IN')
+                        }
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <Separator />
+
+                {/* Documents Section */}
+                <div>
+                  <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+                    <FileText className="w-5 h-5 text-orange-600" />
+                    Identity Documents
+                  </h3>
+                  {selectedStudent.documentsUploaded ? (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {selectedStudent.aadharFront && (
+                        <div className="space-y-2">
+                          <Label className="text-sm text-gray-600">Aadhar Card (Front)</Label>
+                          <div className="border rounded-lg overflow-hidden">
+                            <img 
+                              src={selectedStudent.aadharFront} 
+                              alt="Aadhar Front" 
+                              className="w-full h-48 object-contain bg-gray-50"
+                              onClick={() => window.open(selectedStudent.aadharFront, '_blank')}
+                              style={{ cursor: 'pointer' }}
+                            />
+                          </div>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="w-full"
+                            onClick={() => window.open(selectedStudent.aadharFront, '_blank')}
+                          >
+                            <Download className="w-4 h-4 mr-2" />
+                            View Full Size
+                          </Button>
+                        </div>
+                      )}
+                      {selectedStudent.aadharBack && (
+                        <div className="space-y-2">
+                          <Label className="text-sm text-gray-600">Aadhar Card (Back)</Label>
+                          <div className="border rounded-lg overflow-hidden">
+                            <img 
+                              src={selectedStudent.aadharBack} 
+                              alt="Aadhar Back" 
+                              className="w-full h-48 object-contain bg-gray-50"
+                              onClick={() => window.open(selectedStudent.aadharBack, '_blank')}
+                              style={{ cursor: 'pointer' }}
+                            />
+                          </div>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="w-full"
+                            onClick={() => window.open(selectedStudent.aadharBack, '_blank')}
+                          >
+                            <Download className="w-4 h-4 mr-2" />
+                            View Full Size
+                          </Button>
+                        </div>
+                      )}
+                      {selectedStudent.passportPhoto && (
+                        <div className="space-y-2">
+                          <Label className="text-sm text-gray-600">Passport Size Photo</Label>
+                          <div className="border rounded-lg overflow-hidden">
+                            <img 
+                              src={selectedStudent.passportPhoto} 
+                              alt="Passport Photo" 
+                              className="w-full h-48 object-contain bg-gray-50"
+                              onClick={() => window.open(selectedStudent.passportPhoto, '_blank')}
+                              style={{ cursor: 'pointer' }}
+                            />
+                          </div>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="w-full"
+                            onClick={() => window.open(selectedStudent.passportPhoto, '_blank')}
+                          >
+                            <Download className="w-4 h-4 mr-2" />
+                            View Full Size
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-center py-8 bg-gray-50 rounded-lg">
+                      <FileText className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                      <p className="text-gray-600">Documents not uploaded yet</p>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderContent = () => {
     switch (activeTab) {
       case 'enrollments':
@@ -1280,7 +1639,7 @@ export default function AdminEnrollmentDashboard() {
       case 'courses':
         return renderCourseManagement();
       case 'students':
-        return <div className="text-center py-12"><h3 className="text-lg font-semibold">Student Management</h3><p className="text-muted-foreground">Coming soon...</p></div>;
+        return renderStudentManagement();
       case 'reports':
         return <div className="text-center py-12"><h3 className="text-lg font-semibold">Reports & Analytics</h3><p className="text-muted-foreground">Coming soon...</p></div>;
       case 'settings':

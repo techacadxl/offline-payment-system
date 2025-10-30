@@ -77,6 +77,16 @@ export default function Home() {
   // Document upload states
   const [showDocumentUpload, setShowDocumentUpload] = useState(false);
   const [uploadingDocuments, setUploadingDocuments] = useState(false);
+
+  // Ensure scholarship inputs are hidden/cleared for Margdarshan course
+  useEffect(() => {
+    if (selectedCourse?.courseName?.toLowerCase().includes('margdarshan')) {
+      setScholarshipAmount('');
+      setLearnerPercentage(null);
+      setLastMatchedReportTest(null);
+      setScholarshipLoading(false);
+    }
+  }, [selectedCourse]);
   const [documents, setDocuments] = useState({
     aadharFront: null as File | null,
     aadharBack: null as File | null,
@@ -1232,45 +1242,32 @@ export default function Home() {
                     required
                   />
                 </div>
-                <div className="space-y-2 md:col-span-2">
-                  <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">
-                    Scholarship Percentage (%)
-                    {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && learnerPercentage && learnerPercentage !== 'N/A' && (
-                      <span className="ml-2 text-xs text-gray-500">(Auto-filled - Read only)</span>
-                    )}
-                  </Label>
-                  <div className="relative">
-                    <Input 
-                      id="scholarship" 
-                      type="number" 
-                      value={scholarshipAmount} 
-                      onChange={(e) => setScholarshipAmount(e.target.value)} 
-                      placeholder={
-                        selectedCourse?.courseName?.toLowerCase().includes('margdarshan')
-                          ? "Enter scholarship percentage manually (0-100)"
-                          : (scholarshipLoading ? "Fetching test score..." : "Auto-filled from test score")
-                      }
-                      className={`h-11 text-sm pr-10 ${
-                        !selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && 
-                        learnerPercentage && learnerPercentage !== 'N/A' 
-                          ? 'bg-green-50 cursor-not-allowed' 
-                          : ''
-                      }`}
-                      min="0" 
-                      max="100" 
-                      step="1"
-                      disabled={
-                        selectedCourse?.courseName?.toLowerCase().includes('margdarshan')
-                          ? false
-                          : (scholarshipLoading || (learnerPercentage !== null && learnerPercentage !== 'N/A'))
-                      }
-                      readOnly={
-                        selectedCourse?.courseName?.toLowerCase().includes('margdarshan')
-                          ? false
-                          : (learnerPercentage !== null && learnerPercentage !== 'N/A')
-                      }
-                    />
-                    {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                  <div className="space-y-2 md:col-span-2">
+                    <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">
+                      Scholarship Percentage (%)
+                      {learnerPercentage && learnerPercentage !== 'N/A' && (
+                        <span className="ml-2 text-xs text-gray-500">(Auto-filled - Read only)</span>
+                      )}
+                    </Label>
+                    <div className="relative">
+                      <Input 
+                        id="scholarship" 
+                        type="number" 
+                        value={scholarshipAmount} 
+                        onChange={(e) => setScholarshipAmount(e.target.value)} 
+                        placeholder={scholarshipLoading ? "Fetching test score..." : "Auto-filled from test score"}
+                        className={`h-11 text-sm pr-10 ${
+                          learnerPercentage && learnerPercentage !== 'N/A' 
+                            ? 'bg-green-50 cursor-not-allowed' 
+                            : ''
+                        }`}
+                        min="0" 
+                        max="100" 
+                        step="1"
+                        disabled={scholarshipLoading || (learnerPercentage !== null && learnerPercentage !== 'N/A')}
+                        readOnly={learnerPercentage !== null && learnerPercentage !== 'N/A'}
+                      />
                       <>
                         {scholarshipLoading && (
                           <div className="absolute right-3 top-1/2 -translate-y-1/2">
@@ -1283,9 +1280,7 @@ export default function Home() {
                           </div>
                         )}
                       </>
-                    )}
-                  </div>
-                  {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                    </div>
                     <>
                       {scholarshipLoading && (
                         <div className="text-xs text-blue-600 flex items-center gap-1">
@@ -1303,8 +1298,8 @@ export default function Home() {
                         </div>
                       )}
                     </>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             </div>
 
