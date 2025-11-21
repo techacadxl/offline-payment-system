@@ -127,13 +127,6 @@ export default function Home() {
       registrationFee = basePrice;
     }
     
-    console.log('💰 Price Calculation for:', course.courseName, {
-      basePrice,
-      registrationFee,
-      courseRegistrationFee: course.registrationFee,
-      paymentType
-    });
-    
     if (paymentType === 'registration') {
       return registrationFee;
     }
@@ -238,7 +231,6 @@ export default function Home() {
       
       // Skip auto-fetch for Margdarshan courses
       if (selectedCourse?.courseName?.toLowerCase().includes('margdarshan')) {
-        console.log('🚫 Skipping auto-fetch for Margdarshan course');
         setLearnerPercentage(null);
         setLearnerVerified(false);
         setScholarshipLoading(false);
@@ -246,7 +238,6 @@ export default function Home() {
       }
       
       setScholarshipLoading(true);
-      console.log(`\n🔎 Looking up learner by email: ${email}`);
       
       // Try different email variations
       const emailVariations = [
@@ -261,48 +252,31 @@ export default function Home() {
       
       // Try each email variation
       for (const emailVar of emailVariations) {
-        console.log(`🔍 Trying email variation: ${emailVar}`);
         const res = await fetch(`/api/learners?email=${encodeURIComponent(emailVar)}`);
         if (!res.ok) {
-          const errorText = await res.text();
-          console.error(`❌ API error for ${emailVar}:`, errorText);
           continue;
         }
         
         const data = await res.json();
-        console.log(`📦 Response for ${emailVar}:`, data);
-        console.log(`📦 Data length for ${emailVar}:`, Array.isArray(data?.data) ? data.data.length : 0);
         
         if (Array.isArray(data?.data) && data.data.length > 0) {
           learners = data;
           foundEmail = emailVar;
-          console.log(`✅ Found data for email: ${emailVar}`);
           break;
         }
       }
       
       if (!learners || !Array.isArray(learners?.data) || learners.data.length === 0) {
-        console.log('⚠️ No learner data found for any email variation');
         setLearnerPercentage(null);
         setLearnerVerified(false);
         setScholarshipLoading(false);
         return;
       }
       
-      console.log('📦 Final learners data:', learners);
-      console.log('📦 Response keys:', Object.keys(learners));
-      console.log('📦 Has data?', !!learners?.data);
-      console.log('📦 data is Array?', Array.isArray(learners?.data));
-      console.log('📦 data length:', Array.isArray(learners?.data) ? learners.data.length : 0);
-      
       const first = Array.isArray(learners?.data) ? learners.data[0] : null;
-      console.log('👤 First learner object:', first);
-      console.log('👤 First learner keys:', first ? Object.keys(first) : 'null');
       
       const learnerId = first?._id || first?.id || first?.userId;
-      console.log('👤 Learner ID extracted:', learnerId);
       if (!learnerId) {
-        console.log('⚠️ No learner ID found in the data');
         setLearnerPercentage(null);
         setLearnerVerified(false);
         setScholarshipLoading(false);
@@ -312,7 +286,6 @@ export default function Home() {
       // Prefill student details if available
       const fullName = first?.name || [first?.firstName, first?.lastName].filter(Boolean).join(' ') || first?.login || '';
       const phoneNum = first?.mobile || first?.phone || first?.contactNumber || '';
-      console.log('👤 Extracted details:', { fullName, phoneNum, learnerId });
       
       setStudentDetails(prev => ({
         name: fullName || prev.name,
@@ -322,30 +295,23 @@ export default function Home() {
       setLearnerVerified(true);
 
       // We will fetch tests again and pull reports for each test until a report for this learner is found
-      console.log('🔍 Fetching tests to find reports...');
       const testsResponse = await fetch('/api/tests');
       const testsPayload = await testsResponse.json();
       const tests: any[] = Array.isArray(testsPayload?.data) ? testsPayload.data : [];
       const normalized = tests.map((t: any) => ({ id: t._id || t.id, name: t.name || t.title || 'Unknown Test' }))
         .filter(t => t.id);
-      
-      console.log('📝 Available tests:', normalized);
 
       for (const t of normalized) {
-        console.log(`🔍 Checking reports for test: ${t.name} (ID: ${t.id})`);
         const r = await fetch(`/api/test-reports?testId=${t.id}&limit=200`);
         if (!r.ok) {
-          console.log(`❌ Failed to fetch reports for test ${t.id}`);
           continue;
         }
         const rData = await r.json();
         // Handle both shapes: array or { data: [...] }
         const reports: any[] = Array.isArray(rData) ? rData : Array.isArray(rData?.data) ? rData.data : [];
-        console.log(`📊 Found ${reports.length} reports for test ${t.name}`);
         
         const mine = reports.find((rep: any) => {
           const repUserId = rep.userId || rep.user_id || rep.userid || rep.user?.id;
-          console.log(`🔍 Comparing report user ID: ${repUserId} with learner ID: ${learnerId}`);
           return repUserId === learnerId;
         });
         
@@ -357,7 +323,6 @@ export default function Home() {
           setScholarshipAmount(String(clamped));
           setLastMatchedReportTest(t.name);
           setScholarshipLoading(false); // Stop loader when percentage is found
-          console.log('✅ Matched learner report:', { test: t, percent, report: mine });
           return;
         }
       }
@@ -367,9 +332,7 @@ export default function Home() {
       setLastMatchedReportTest(null);
       setScholarshipAmount('');
       setScholarshipLoading(false);
-      console.log('⚠️ No report found for learner');
     } catch (e) {
-      console.error('❌ Failed to match learner report:', e);
       setLearnerPercentage(null);
       setScholarshipLoading(false);
     }
@@ -377,8 +340,12 @@ export default function Home() {
 
   const handleEnrollNow = (course: Course) => {
     setSelectedCourse(course);
-    // Always default to registration payment type
-    setPaymentType('registration');
+    // For Margdarshan courses, default to full payment. For others, default to registration.
+    if (course.courseName?.toLowerCase().includes('margdarshan')) {
+      setPaymentType('full');
+    } else {
+      setPaymentType('registration');
+    }
   };
 
   const handlePayment = async () => {
@@ -405,10 +372,6 @@ export default function Home() {
 
       const razorpay = RazorpayService.getInstance();
       const finalPrice = calculateFinalPrice(selectedCourse, scholarshipAmount, paymentType);
-      
-      console.log('💰 Payment Details:', {
-        finalPrice,
-        formattedAmount: razorpay.formatAmount(finalPrice),
         paymentType,
         scholarshipAmount,
         courseName: selectedCourse.courseName
@@ -432,8 +395,6 @@ export default function Home() {
         }
       });
 
-      console.log('📋 Order Created:', order);
-
       // Open Razorpay checkout
       const paymentResponse = await razorpay.openCheckout({
         amount: razorpay.formatAmount(finalPrice),
@@ -450,7 +411,7 @@ export default function Home() {
         // Add additional options for better compatibility
         modal: {
           ondismiss: () => {
-            console.log('Payment modal dismissed');
+            // Payment modal dismissed
           }
         }
       });
@@ -500,7 +461,6 @@ export default function Home() {
             
             setPaymentSuccess(true);
           } else {
-            console.error('Failed to save payment details');
             setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed.`);
             
             // Store success data even if save failed
@@ -520,7 +480,6 @@ export default function Home() {
             setPaymentSuccess(true);
           }
         } catch (saveError) {
-          console.error('Error saving payment details:', saveError);
           setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed.`);
           
           // Store success data even if save failed
@@ -547,26 +506,12 @@ export default function Home() {
         setPaymentType('full');
         setLearnerPercentage(null);
         setLearnerVerified(false);
-      } else {
-        // Silent failure; optionally log for debugging
-        console.warn('Payment verification failed');
       }
     } catch (error: any) {
-      console.error('❌ Payment Error:', error);
-      
       // If user closed the Razorpay modal, do not show any alert
       const message = error?.message || '';
       if (message.toLowerCase().includes('cancelled')) {
-        console.info('Payment cancelled by user');
-      } else if (message.includes('400')) {
-        console.error('❌ Razorpay 400 Error - Check order creation parameters');
-        console.error('Error details:', {
-          message: error.message,
-          stack: error.stack
-        });
-      } else {
-        console.error('❌ Payment error:', message);
-        console.error('Full error:', error);
+        // Payment cancelled by user
       }
     } finally {
       setPaymentLoading(false);
@@ -626,7 +571,6 @@ export default function Home() {
         alert(errorData.error || 'Failed to save document URLs');
       }
     } catch (error: any) {
-      console.error('❌ Document Upload Error:', error);
       alert('Failed to upload documents. Please try again.');
     } finally {
       setUploadingDocuments(false);
@@ -637,22 +581,17 @@ export default function Home() {
   useEffect(() => {
     const fetchCourses = async () => {
       try {
-        console.log('🔄 Fetching courses from API...');
         const response = await fetch('/api/courses');
-        console.log('📡 API Response status:', response.status);
         
         if (!response.ok) {
           throw new Error(`API returned ${response.status}`);
         }
         
         const data = await response.json();
-        console.log('📦 API Response data:', data);
         
         if (data.courses && Array.isArray(data.courses) && data.courses.length > 0) {
-          console.log(`✅ Found ${data.courses.length} courses`);
           // Transform Firebase data to match our interface
           const transformedCourses = data.courses.map((course: any) => {
-            console.log('📚 Processing course:', course.courseName, 'Price:', course.price, 'Registration Fee:', course.registrationFee);
             return {
               id: course.id,
               courseName: course.courseName || 'Course Name',
@@ -671,7 +610,6 @@ export default function Home() {
           
           setCourses(transformedCourses);
         } else if (data.error) {
-          console.error('❌ API Error:', data.error);
           throw new Error(data.error || 'Failed to fetch courses');
         } else {
           // Fallback to dummy data if API fails
@@ -714,7 +652,6 @@ export default function Home() {
           ]);
         }
       } catch (error) {
-        console.error('Error fetching courses:', error);
         // Fallback to dummy data on error
         setCourses([
           {
@@ -1312,37 +1249,39 @@ export default function Home() {
                 </h3>
                 
                 <div className="space-y-3">
-                  {/* Registration Fee Option - Always show */}
-                  <div 
-                    className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${
-                      paymentType === 'registration' 
-                        ? 'border-orange-500 bg-orange-50 shadow-md' 
-                        : 'border-gray-200 hover:border-orange-300 bg-white'
-                    }`}
-                    onClick={() => setPaymentType('registration')}
-                  >
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="radio"
-                        id="registration-payment"
-                        name="paymentType"
-                        value="registration"
-                        checked={paymentType === 'registration'}
-                        onChange={(e) => setPaymentType(e.target.value as 'full' | 'registration')}
-                        className="w-5 h-5 text-orange-600"
-                      />
-                      <label htmlFor="registration-payment" className="flex-1 flex justify-between items-center cursor-pointer">
-                        <span className="font-bold text-gray-900">Pay Registration Fee</span>
-                        <span className="text-xl font-black text-orange-600">
-                          ₹{formatCurrency(
-                            (selectedCourse.registrationFee !== null && selectedCourse.registrationFee !== undefined && selectedCourse.registrationFee > 0) 
-                              ? selectedCourse.registrationFee 
-                              : selectedCourse.price
-                          ).replace('₹', '')}
-                        </span>
-                      </label>
+                  {/* Registration Fee Option - Hide for Margdarshan courses */}
+                  {!selectedCourse.courseName?.toLowerCase().includes('margdarshan') && (
+                    <div 
+                      className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${
+                        paymentType === 'registration' 
+                          ? 'border-orange-500 bg-orange-50 shadow-md' 
+                          : 'border-gray-200 hover:border-orange-300 bg-white'
+                      }`}
+                      onClick={() => setPaymentType('registration')}
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="radio"
+                          id="registration-payment"
+                          name="paymentType"
+                          value="registration"
+                          checked={paymentType === 'registration'}
+                          onChange={(e) => setPaymentType(e.target.value as 'full' | 'registration')}
+                          className="w-5 h-5 text-orange-600"
+                        />
+                        <label htmlFor="registration-payment" className="flex-1 flex justify-between items-center cursor-pointer">
+                          <span className="font-bold text-gray-900">Pay Registration Fee</span>
+                          <span className="text-xl font-black text-orange-600">
+                            ₹{formatCurrency(
+                              (selectedCourse.registrationFee !== null && selectedCourse.registrationFee !== undefined && selectedCourse.registrationFee > 0) 
+                                ? selectedCourse.registrationFee 
+                                : selectedCourse.price
+                            ).replace('₹', '')}
+                          </span>
+                        </label>
+                      </div>
                     </div>
-                  </div>
+                  )}
                   
                   {/* Full Payment Option */}
                   <div 
@@ -1388,23 +1327,28 @@ export default function Home() {
                 )}
                 
                 <div className="space-y-3">
-                  <div className="flex justify-between items-center py-2">
-                    <span className="text-gray-600 font-medium">Registration Fee</span>
-                    <span className="font-bold text-gray-900">
-                      ₹{formatCurrency(
-                        (selectedCourse.registrationFee !== null && selectedCourse.registrationFee !== undefined && selectedCourse.registrationFee > 0) 
-                          ? selectedCourse.registrationFee 
-                          : selectedCourse.price
-                      ).replace('₹', '')}
-                    </span>
-                  </div>
-                  
-                  <div className="flex justify-between items-center py-2">
-                    <span className="text-gray-600 font-medium">Remaining Amount</span>
-                    <span className="font-bold text-gray-900">
-                      ₹{formatCurrency(calculateRemainingAmount(selectedCourse)).replace('₹', '')}
-                    </span>
-                  </div>
+                  {/* Hide Registration Fee and Remaining Amount for Margdarshan courses */}
+                  {!selectedCourse.courseName?.toLowerCase().includes('margdarshan') && (
+                    <>
+                      <div className="flex justify-between items-center py-2">
+                        <span className="text-gray-600 font-medium">Registration Fee</span>
+                        <span className="font-bold text-gray-900">
+                          ₹{formatCurrency(
+                            (selectedCourse.registrationFee !== null && selectedCourse.registrationFee !== undefined && selectedCourse.registrationFee > 0) 
+                              ? selectedCourse.registrationFee 
+                              : selectedCourse.price
+                          ).replace('₹', '')}
+                        </span>
+                      </div>
+                      
+                      <div className="flex justify-between items-center py-2">
+                        <span className="text-gray-600 font-medium">Remaining Amount</span>
+                        <span className="font-bold text-gray-900">
+                          ₹{formatCurrency(calculateRemainingAmount(selectedCourse)).replace('₹', '')}
+                        </span>
+                      </div>
+                    </>
+                  )}
                   
                   {scholarshipAmount && parseFloat(scholarshipAmount) > 0 && (
                     <div className="flex justify-between items-center py-2 bg-green-50 rounded-lg px-3 border border-green-200">

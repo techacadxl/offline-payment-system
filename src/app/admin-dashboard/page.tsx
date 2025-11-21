@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { collection, query, orderBy, onSnapshot, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
@@ -39,7 +39,10 @@ import {
   Edit,
   Trash2,
   Menu,
-  X as XIcon
+  X as XIcon,
+  Upload,
+  Loader2,
+  RefreshCw
 } from "lucide-react";
 
 interface PaymentRecord {
@@ -138,11 +141,185 @@ export default function AdminEnrollmentDashboard() {
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [studentSearchTerm, setStudentSearchTerm] = useState('');
   const [studentCourseFilter, setStudentCourseFilter] = useState('all');
+  const [importingExcel, setImportingExcel] = useState(false);
+  const [importStatus, setImportStatus] = useState<{success: boolean, message: string, imported: number, errors: number} | null>(null);
+  const [showImportDialog, setShowImportDialog] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [importedStudents, setImportedStudents] = useState<any[]>([]);
+  const [loadingStudents, setLoadingStudents] = useState(false);
+
+  // Convert imported students to Student format and combine with useMemo
+  // Moved here to maintain consistent hook order (before useEffect)
+  const { studentsList, filteredStudents } = useMemo(() => {
+    // Combine enrollment students and imported students
+    const enrollmentStudents: Student[] = payments as Student[];
+    
+    // Convert imported students to Student format
+    const convertedImportedStudents: Student[] = importedStudents.map((student: any) => {
+      // Try multiple name field variations
+      const studentName = student.name || 
+                         student.studentName || 
+                         student.Name || 
+                         student.NAME || 
+                         student['Student Name'] || 
+                         student['STUDENT NAME'] ||
+                         student.student_name ||
+                         student.StudentName ||
+                         '';
+      
+      
+      return {
+        id: student.id,
+        studentName: studentName || student.email || student.phone || 'N/A',
+        studentEmail: student.email || student.studentEmail || '',
+        studentPhone: String(student.phone || student.studentPhone || ''),
+        courseName: student.course || student.courseName || 'Not Assigned',
+        courseId: '',
+        courseInstructor: '',
+        courseLocation: '',
+        paymentAmount: 0,
+        paymentCurrency: 'INR',
+        paymentType: '',
+        scholarshipPercentage: '',
+        razorpayOrderId: '',
+        razorpayPaymentId: '',
+        razorpaySignature: '',
+        paymentDate: student.importedAt,
+        createdAt: student.importedAt,
+        status: student.status || 'active',
+        paymentStatus: 'success',
+        aadharFront: student.idProofFront || '',
+        aadharBack: student.idProofBack || '',
+        passportPhoto: student.passportPhoto || '',
+        documentsUploaded: !!(student.idProofFront || student.idProofBack || student.passportPhoto),
+        enrollmentId: student.id
+      };
+    });
+
+    // Combine both lists
+    const combinedList: Student[] = [...enrollmentStudents, ...convertedImportedStudents];
+    
+    // Filter students based on search and filters
+    const filtered = combinedList.filter(student => {
+      const studentName = (student.studentName || '').toLowerCase();
+      const studentEmail = (student.studentEmail || '').toLowerCase();
+      const studentPhone = String(student.studentPhone || '');
+      const courseName = (student.courseName || '').toLowerCase();
+      const searchLower = studentSearchTerm.toLowerCase();
+      
+      const matchesSearch = 
+        studentName.includes(searchLower) ||
+        studentEmail.includes(searchLower) ||
+        studentPhone.includes(studentSearchTerm) ||
+        courseName.includes(searchLower);
+      
+      const matchesCourse = studentCourseFilter === 'all' || student.courseName === studentCourseFilter;
+      
+      return matchesSearch && matchesCourse;
+    });
+
+    return { studentsList: combinedList, filteredStudents: filtered };
+  }, [importedStudents, payments, studentSearchTerm, studentCourseFilter]);
+
+  // Calculate unique courses for student management
+  const studentUniqueCourses = useMemo(() => {
+    return Array.from(new Set(studentsList.map((s: Student) => s.courseName))).filter(Boolean).sort();
+  }, [studentsList]);
 
   const handleLogout = () => {
     localStorage.removeItem('adminLoggedIn');
     localStorage.removeItem('adminUser');
     router.push('/admin-login');
+  };
+
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      // Validate file type
+      const validExtensions = ['.xlsx', '.xls', '.csv'];
+      const fileExtension = file.name.toLowerCase().substring(file.name.lastIndexOf('.'));
+      
+      if (!validExtensions.includes(fileExtension)) {
+        setImportStatus({
+          success: false,
+          message: `Invalid file type. Please upload Excel (.xlsx, .xls) or CSV file. Selected: ${fileExtension}`,
+          imported: 0,
+          errors: 0
+        });
+        setSelectedFile(null);
+        event.target.value = '';
+        return;
+      }
+      
+      setSelectedFile(file);
+      setImportStatus(null);
+    }
+  };
+
+  const handleExcelImport = async () => {
+    if (!selectedFile) {
+      setImportStatus({
+        success: false,
+        message: 'Please select a file first',
+        imported: 0,
+        errors: 0
+      });
+      return;
+    }
+
+    setImportingExcel(true);
+    setImportStatus(null);
+
+    try {
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+
+      const response = await fetch('/api/students/import', {
+        method: 'POST',
+        body: formData,
+      });
+
+      let result;
+      try {
+        result = await response.json();
+      } catch (parseError) {
+        const text = await response.text();
+        throw new Error(`Server error: ${response.status} ${response.statusText}`);
+      }
+
+      if (response.ok && result.success) {
+        setImportStatus({
+          success: true,
+          message: result.message,
+          imported: result.imported,
+          errors: result.errors || 0
+        });
+        
+        // Close dialog after success
+        setTimeout(() => {
+          setShowImportDialog(false);
+          setSelectedFile(null);
+          // Refresh student list after import
+          fetchImportedStudents();
+        }, 2000);
+      } else {
+        setImportStatus({
+          success: false,
+          message: result.error || result.details || 'Failed to import Excel file. Please check the file format and try again.',
+          imported: result.imported || 0,
+          errors: result.errors || 0
+        });
+      }
+    } catch (error: any) {
+      setImportStatus({
+        success: false,
+        message: error.message || 'Network error. Please check your connection and try again.',
+        imported: 0,
+        errors: 0
+      });
+    } finally {
+      setImportingExcel(false);
+    }
   };
 
   const loadCourses = async () => {
@@ -153,7 +330,6 @@ export default function AdminEnrollmentDashboard() {
         setCourses(data.courses || []);
       }
     } catch (error) {
-      console.error('Error loading courses:', error);
     }
   };
 
@@ -162,8 +338,6 @@ export default function AdminEnrollmentDashboard() {
       try {
         setCourseSaveStatus('saving');
         setCourseSaveMessage('');
-        
-        console.log('🚀 [CLIENT] Sending course data:', newCourse);
         
         const response = await fetch('/api/courses', {
           method: 'POST',
@@ -186,9 +360,7 @@ export default function AdminEnrollmentDashboard() {
           }),
         });
 
-        console.log('📡 [CLIENT] API Response status:', response.status);
         const responseData = await response.json();
-        console.log('📡 [CLIENT] API Response data:', responseData);
 
         if (response.ok) {
           setCourseSaveStatus('success');
@@ -222,7 +394,6 @@ export default function AdminEnrollmentDashboard() {
           setCourseSaveMessage(responseData.error || 'Failed to save course');
         }
       } catch (error) {
-        console.error('❌ [CLIENT] Error adding course:', error);
         setCourseSaveStatus('error');
         setCourseSaveMessage('Network error. Please try again.');
       }
@@ -237,8 +408,6 @@ export default function AdminEnrollmentDashboard() {
       try {
         setCourseSaveStatus('saving');
         setCourseSaveMessage('');
-        
-        console.log('🚀 [CLIENT] Updating course data:', editingCourse);
         
         const response = await fetch('/api/courses', {
           method: 'PUT',
@@ -262,9 +431,7 @@ export default function AdminEnrollmentDashboard() {
           }),
         });
 
-        console.log('📡 [CLIENT] API Response status:', response.status);
         const responseData = await response.json();
-        console.log('📡 [CLIENT] API Response data:', responseData);
 
         if (response.ok) {
           setCourseSaveStatus('success');
@@ -284,7 +451,6 @@ export default function AdminEnrollmentDashboard() {
           setCourseSaveMessage(responseData.error || 'Failed to update course');
         }
       } catch (error) {
-        console.error('❌ [CLIENT] Error updating course:', error);
         setCourseSaveStatus('error');
         setCourseSaveMessage('Network error. Please try again.');
       }
@@ -296,15 +462,12 @@ export default function AdminEnrollmentDashboard() {
 
   const handleDeleteCourse = async (courseId: string) => {
     try {
-      console.log('🗑️ [CLIENT] Deleting course:', courseId);
       
       const response = await fetch(`/api/courses?id=${courseId}`, {
         method: 'DELETE',
       });
 
-      console.log('📡 [CLIENT] API Response status:', response.status);
       const responseData = await response.json();
-      console.log('📡 [CLIENT] API Response data:', responseData);
 
       if (response.ok) {
         // Reload courses after deleting
@@ -314,22 +477,17 @@ export default function AdminEnrollmentDashboard() {
         alert(responseData.error || 'Failed to delete course');
       }
     } catch (error) {
-      console.error('❌ [CLIENT] Error deleting course:', error);
       alert('Network error. Please try again.');
     }
   };
 
   const handleDeleteEnrollment = async (courseId: string, enrollmentId: string) => {
     try {
-      console.log('🗑️ [CLIENT] Deleting enrollment:', { courseId, enrollmentId });
-      
       const response = await fetch(`/api/enrollments?courseId=${courseId}&enrollmentId=${enrollmentId}`, {
         method: 'DELETE',
       });
 
-      console.log('📡 [CLIENT] API Response status:', response.status);
       const responseData = await response.json();
-      console.log('📡 [CLIENT] API Response data:', responseData);
 
       if (response.ok) {
         // Reload enrollments after deleting
@@ -367,7 +525,6 @@ export default function AdminEnrollmentDashboard() {
         alert(responseData.error || 'Failed to delete enrollment');
       }
     } catch (error) {
-      console.error('❌ [CLIENT] Error deleting enrollment:', error);
       alert('Network error. Please try again.');
     }
   };
@@ -413,14 +570,42 @@ export default function AdminEnrollmentDashboard() {
         setLoading(false);
         
       } catch (error) {
-        console.error('Error fetching enrollments:', error);
         setLoading(false);
       }
     };
 
     fetchEnrollments();
     loadCourses();
+    fetchImportedStudents();
   }, []);
+
+  // Fetch students from Firebase students collection
+  const fetchImportedStudents = async () => {
+    try {
+      setLoadingStudents(true);
+      const response = await fetch('/api/students?' + new URLSearchParams({ 
+        timestamp: Date.now().toString() // Force fresh fetch
+      }));
+      
+      if (!response.ok) {
+        const errorText = await response.text();
+        return;
+      }
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        const students = data.data || [];
+        setImportedStudents(students);
+      } else {
+        setImportedStudents([]);
+      }
+    } catch (error: any) {
+      setImportedStudents([]);
+    } finally {
+      setLoadingStudents(false);
+    }
+  };
 
   // Filter payments based on search and filters
   const filteredPayments = payments.filter(payment => {
@@ -1002,7 +1187,6 @@ export default function AdminEnrollmentDashboard() {
                   size="default" 
                   className="flex-1 bg-blue-50 border-2 border-blue-600 text-blue-700 hover:bg-blue-100 hover:border-blue-700 font-semibold shadow-sm py-2.5 px-4"
                   onClick={() => {
-                    console.log('Edit button clicked for course:', course.id);
                     setEditingCourse(course);
                   }}
                 >
@@ -1014,7 +1198,6 @@ export default function AdminEnrollmentDashboard() {
                   size="default" 
                   className="flex-1 bg-red-50 border-2 border-red-600 text-red-700 hover:bg-red-100 hover:border-red-700 font-semibold shadow-sm py-2.5 px-4"
                   onClick={() => {
-                    console.log('Delete button clicked for course:', course.id);
                     setDeletingCourseId(course.id);
                   }}
                 >
@@ -1287,23 +1470,69 @@ export default function AdminEnrollmentDashboard() {
     </div>
   );
 
-  // Filter students based on search and filters
-  const studentsList: Student[] = payments as Student[];
-  const filteredStudents = studentsList.filter(student => {
-    const matchesSearch = 
-      student.studentName.toLowerCase().includes(studentSearchTerm.toLowerCase()) ||
-      student.studentEmail.toLowerCase().includes(studentSearchTerm.toLowerCase()) ||
-      student.studentPhone.includes(studentSearchTerm) ||
-      student.courseName.toLowerCase().includes(studentSearchTerm.toLowerCase());
-    
-    const matchesCourse = studentCourseFilter === 'all' || student.courseName === studentCourseFilter;
-    
-    return matchesSearch && matchesCourse;
-  });
 
-  const renderStudentManagement = () => {
-    const uniqueCourses = Array.from(new Set(studentsList.map(s => s.courseName))).sort();
+  // Helper function to extract Google Drive link from base64 HTML
+  const extractDriveLinkFromBase64 = (base64Html: string): string | null => {
+    try {
+      // Decode base64 to get HTML content
+      const base64Part = base64Html.split(',')[1] || base64Html;
+      const htmlContent = atob(base64Part);
+      
+      // Try multiple patterns to find Google Drive file ID
+      const patterns = [
+        /\/file\/d\/([a-zA-Z0-9_-]+)/,
+        /id=([a-zA-Z0-9_-]+)/,
+        /"fileId":"([a-zA-Z0-9_-]+)"/,
+        /file\/d\/([a-zA-Z0-9_-]+)/,
+        /drive\.google\.com\/.*[?&]id=([a-zA-Z0-9_-]+)/,
+      ];
+      
+      for (const pattern of patterns) {
+        const match = htmlContent.match(pattern);
+        if (match && match[1]) {
+          const fileId = match[1];
+          return `https://drive.google.com/uc?export=download&id=${fileId}`;
+        }
+      }
+      
+      return null;
+    } catch (error) {
+      return null;
+    }
+  };
+
+  // Helper function to convert base64 HTML to image URL
+  const getImageUrl = (data: string): string => {
+    if (!data || data.trim() === '') {
+      return '';
+    }
     
+    // If it's already a valid image base64 or URL, return as is
+    if (data.startsWith('data:image/')) {
+      return data;
+    }
+    
+    // If it's HTML base64, try to extract Google Drive link
+    if (data.startsWith('data:text/html')) {
+      const driveLink = extractDriveLinkFromBase64(data);
+      if (driveLink) {
+        return driveLink;
+      }
+      // Return empty to trigger error handler
+      return '';
+    }
+    
+    // If it's a regular URL (Google Drive, Firebase Storage, etc.)
+    if (data.startsWith('http://') || data.startsWith('https://')) {
+      return data;
+    }
+    
+    // Return as is for other cases
+    return data;
+  };
+
+  // Render student management UI
+  const renderStudentManagement = () => {
     return (
       <div className="space-y-6 sm:space-y-8">
         {/* Header */}
@@ -1312,7 +1541,169 @@ export default function AdminEnrollmentDashboard() {
             <h2 className="text-2xl sm:text-3xl font-bold text-gray-900">Student Management</h2>
             <p className="text-sm text-gray-600 mt-1">View and manage all enrolled students</p>
           </div>
+          <div className="flex gap-2">
+            <Button
+              onClick={() => router.push('/students')}
+              variant="outline"
+              className="border-blue-600 text-blue-600 hover:bg-blue-50"
+            >
+              <Users className="w-4 h-4 mr-2" />
+              View All Students
+            </Button>
+            <Button
+              onClick={fetchImportedStudents}
+              variant="outline"
+              className="border-purple-600 text-purple-600 hover:bg-purple-50"
+              disabled={loadingStudents}
+            >
+              <RefreshCw className={`w-4 h-4 mr-2 ${loadingStudents ? 'animate-spin' : ''}`} />
+              Refresh Images
+            </Button>
+            <Button
+              onClick={() => setShowImportDialog(true)}
+              className="bg-green-600 hover:bg-green-700 text-white"
+            >
+              <Upload className="w-4 h-4 mr-2" />
+              Import Excel
+            </Button>
+          </div>
         </div>
+
+        
+        {importStatus && (
+          <Card className={importStatus.success ? 'border-green-500 bg-green-50' : 'border-red-500 bg-red-50'}>
+            <CardContent className="pt-6">
+              <div className="flex items-start gap-3">
+                {importStatus.success ? (
+                  <CheckCircle className="w-5 h-5 text-green-600 mt-0.5" />
+                ) : (
+                  <XCircle className="w-5 h-5 text-red-600 mt-0.5" />
+                )}
+                <div className="flex-1">
+                  <p className={`font-semibold ${importStatus.success ? 'text-green-900' : 'text-red-900'}`}>
+                    {importStatus.message}
+                  </p>
+                  {importStatus.success && (
+                    <p className="text-sm text-green-700 mt-1">
+                      Successfully imported {importStatus.imported} students
+                      {importStatus.errors > 0 && ` (${importStatus.errors} errors)`}
+                    </p>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setImportStatus(null)}
+                >
+                  <X className="w-4 h-4" />
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Import Dialog */}
+        {showImportDialog && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+            <Card className="w-full max-w-md">
+              <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
+                <div>
+                  <CardTitle className="text-xl">Import Students from Excel</CardTitle>
+                  <CardDescription className="mt-1">Upload Excel file to import student data</CardDescription>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => {
+                    setShowImportDialog(false);
+                    setImportStatus(null);
+                  }}
+                >
+                  <X className="w-5 h-5" />
+                </Button>
+              </CardHeader>
+              <CardContent className="pt-6 space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="excel-file">Select Excel File (.xlsx, .xls, .csv)</Label>
+                  <Input
+                    id="excel-file"
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleFileSelect}
+                    disabled={importingExcel}
+                    className="cursor-pointer"
+                  />
+                  {selectedFile && (
+                    <div className="bg-green-50 border border-green-200 rounded-lg p-3">
+                      <p className="text-sm text-green-800">
+                        <CheckCircle className="w-4 h-4 inline mr-2" />
+                        Selected: <strong>{selectedFile.name}</strong> ({(selectedFile.size / 1024).toFixed(2)} KB)
+                      </p>
+                    </div>
+                  )}
+                  <p className="text-xs text-gray-500">
+                    Supported formats: Excel (.xlsx, .xls) or CSV files
+                  </p>
+                </div>
+
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                  <h4 className="font-semibold text-blue-900 mb-2 text-sm">Expected Excel Columns:</h4>
+                  <ul className="text-xs text-blue-800 space-y-1 list-disc list-inside">
+                    <li>Name</li>
+                    <li>Phone Number</li>
+                    <li>Passport Size Picture (Email)</li>
+                    <li>Course</li>
+                    <li>Father Name</li>
+                    <li>Father Mobile Ni</li>
+                    <li>Address</li>
+                    <li>Id Proof Front (Optional - Google Drive Link)</li>
+                    <li>Id Proof Back (Optional - Google Drive Link)</li>
+                    <li>Passport Size Picture (Optional - Google Drive Link)</li>
+                  </ul>
+                </div>
+
+                {importingExcel && (
+                  <div className="flex items-center gap-2 text-blue-600">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span className="text-sm">Importing students...</span>
+                  </div>
+                )}
+
+                <div className="flex gap-2 pt-2">
+                  <Button
+                    variant="outline"
+                    className="flex-1"
+                    onClick={() => {
+                      setShowImportDialog(false);
+                      setImportStatus(null);
+                      setSelectedFile(null);
+                    }}
+                    disabled={importingExcel}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    className="flex-1 bg-green-600 hover:bg-green-700 text-white"
+                    onClick={handleExcelImport}
+                    disabled={importingExcel || !selectedFile}
+                  >
+                    {importingExcel ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Importing...
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4 mr-2" />
+                        Import Students
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
 
         {/* Filters */}
         <Card>
@@ -1339,7 +1730,7 @@ export default function AdminEnrollmentDashboard() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Courses</SelectItem>
-                    {uniqueCourses.map(course => (
+                    {studentUniqueCourses.map((course: string) => (
                       <SelectItem key={course} value={course}>{course}</SelectItem>
                     ))}
                   </SelectContent>
@@ -1356,32 +1747,40 @@ export default function AdminEnrollmentDashboard() {
             <CardDescription>Click on any student to view detailed information</CardDescription>
           </CardHeader>
           <CardContent>
-            {filteredStudents.length === 0 ? (
+            {loadingStudents ? (
+              <div className="text-center py-12">
+                <Loader2 className="w-8 h-8 animate-spin mx-auto text-blue-600 mb-4" />
+                <p className="text-gray-600">Loading students from Firebase...</p>
+              </div>
+            ) : filteredStudents.length === 0 ? (
               <div className="text-center py-12">
                 <Users className="w-12 h-12 text-gray-400 mx-auto mb-4" />
                 <p className="text-gray-600">No students found</p>
+                <p className="text-sm text-gray-500 mt-2">
+                  Imported: {importedStudents.length} | Enrollments: {payments.length}
+                </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto overflow-y-auto max-h-[600px] border rounded-lg">
                 <Table>
-                  <TableHeader>
+                  <TableHeader className="sticky top-0 bg-white z-10">
                     <TableRow>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Email</TableHead>
-                      <TableHead>Phone</TableHead>
-                      <TableHead>Course</TableHead>
-                      <TableHead>Payment Status</TableHead>
-                      <TableHead>Documents</TableHead>
-                      <TableHead>Action</TableHead>
+                      <TableHead className="bg-gray-50">Name</TableHead>
+                      <TableHead className="bg-gray-50">Email</TableHead>
+                      <TableHead className="bg-gray-50">Phone</TableHead>
+                      <TableHead className="bg-gray-50">Course</TableHead>
+                      <TableHead className="bg-gray-50">Payment Status</TableHead>
+                      <TableHead className="bg-gray-50">Documents</TableHead>
+                      <TableHead className="bg-gray-50">Action</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredStudents.map((student) => (
-                      <TableRow key={`${student.courseId}-${student.id}`} className="cursor-pointer hover:bg-gray-50">
-                        <TableCell className="font-medium">{student.studentName}</TableCell>
-                        <TableCell>{student.studentEmail}</TableCell>
-                        <TableCell>{student.studentPhone}</TableCell>
-                        <TableCell>{student.courseName}</TableCell>
+                      <TableRow key={`${student.courseId || 'imported'}-${student.id}`} className="cursor-pointer hover:bg-gray-50">
+                        <TableCell className="font-medium">{student.studentName || 'N/A'}</TableCell>
+                        <TableCell>{student.studentEmail || 'N/A'}</TableCell>
+                        <TableCell>{student.studentPhone || 'N/A'}</TableCell>
+                        <TableCell>{student.courseName || 'Not Assigned'}</TableCell>
                         <TableCell>
                           <Badge variant={student.paymentStatus === 'success' ? 'default' : 'secondary'}>
                             {student.paymentStatus === 'success' ? (
@@ -1546,76 +1945,162 @@ export default function AdminEnrollmentDashboard() {
                     Identity Documents
                   </h3>
                   {selectedStudent.documentsUploaded ? (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      {selectedStudent.aadharFront && (
-                        <div className="space-y-2">
-                          <Label className="text-sm text-gray-600">Aadhar Card (Front)</Label>
-                          <div className="border rounded-lg overflow-hidden">
-                            <img 
-                              src={selectedStudent.aadharFront} 
-                              alt="Aadhar Front" 
-                              className="w-full h-48 object-contain bg-gray-50"
-                              onClick={() => window.open(selectedStudent.aadharFront, '_blank')}
-                              style={{ cursor: 'pointer' }}
-                            />
+                    <div className="space-y-4">
+                      {/* Migration Button for Google Drive Links or Base64 HTML */}
+                      {((selectedStudent.aadharFront && (selectedStudent.aadharFront.includes('drive.google.com') || selectedStudent.aadharFront.startsWith('data:text/html'))) || 
+                        (selectedStudent.passportPhoto && (selectedStudent.passportPhoto.includes('drive.google.com') || selectedStudent.passportPhoto.startsWith('data:text/html')))) && (
+                        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <p className="text-sm font-medium text-yellow-800">
+                                Images are stored on Google Drive
+                              </p>
+                              <p className="text-xs text-yellow-600 mt-1">
+                                Migrate to Firebase Storage for better performance
+                              </p>
+                            </div>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="bg-yellow-100 hover:bg-yellow-200 border-yellow-300"
+                              onClick={async () => {
+                                if (!selectedStudent.id) return;
+                                try {
+                                  const response = await fetch('/api/students/migrate-images', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ studentId: selectedStudent.id })
+                                  });
+                                  const result = await response.json();
+                                  if (result.success) {
+                                    alert('Images migrated successfully! Please refresh the page.');
+                                    window.location.reload();
+                                  } else {
+                                    alert('Migration failed: ' + (result.error || 'Unknown error'));
+                                  }
+                                } catch (error: any) {
+                                  alert('Error migrating images: ' + (error?.message || error));
+                                }
+                              }}
+                            >
+                              <Upload className="w-4 h-4 mr-2" />
+                              Migrate to Firebase
+                            </Button>
                           </div>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="w-full"
-                            onClick={() => window.open(selectedStudent.aadharFront, '_blank')}
-                          >
-                            <Download className="w-4 h-4 mr-2" />
-                            View Full Size
-                          </Button>
                         </div>
                       )}
+                      
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        {selectedStudent.aadharFront && (
+                          <div className="space-y-2">
+                            <Label className="text-sm text-gray-600">Aadhar Card (Front)</Label>
+                            <div className="border rounded-lg overflow-hidden bg-gray-50">
+                              <img 
+                                src={getImageUrl(selectedStudent.aadharFront || '') || '#'} 
+                                alt="Aadhar Front" 
+                                className="w-full h-48 object-contain"
+                                onClick={() => {
+                                  const url = getImageUrl(selectedStudent.aadharFront || '');
+                                  if (url) window.open(url, '_blank');
+                                }}
+                                style={{ cursor: 'pointer' }}
+                                onError={(e) => {
+                                  const target = e.target as HTMLImageElement;
+                                  // Show error message if it's base64 HTML
+                                  if (selectedStudent.aadharFront?.startsWith('data:text/html')) {
+                                    target.style.display = 'none';
+                                    if (!target.parentElement?.querySelector('.error-message')) {
+                                      const errorDiv = document.createElement('div');
+                                      errorDiv.className = 'error-message w-full h-48 flex items-center justify-center bg-red-50 text-red-600 text-sm p-4';
+                                      errorDiv.textContent = 'Image format not supported. Please use "Migrate to Firebase" button.';
+                                      target.parentElement?.appendChild(errorDiv);
+                                    }
+                                  } else {
+                                    target.src = '/placeholder-image.png';
+                                  }
+                                }}
+                              />
+                            </div>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="w-full"
+                              onClick={() => window.open(getImageUrl(selectedStudent.aadharFront || ''), '_blank')}
+                            >
+                              <Download className="w-4 h-4 mr-2" />
+                              View Full Size
+                            </Button>
+                          </div>
+                        )}
                       {selectedStudent.aadharBack && (
-                        <div className="space-y-2">
-                          <Label className="text-sm text-gray-600">Aadhar Card (Back)</Label>
-                          <div className="border rounded-lg overflow-hidden">
-                            <img 
-                              src={selectedStudent.aadharBack} 
-                              alt="Aadhar Back" 
-                              className="w-full h-48 object-contain bg-gray-50"
-                              onClick={() => window.open(selectedStudent.aadharBack, '_blank')}
-                              style={{ cursor: 'pointer' }}
-                            />
+                          <div className="space-y-2">
+                            <Label className="text-sm text-gray-600">Aadhar Card (Back)</Label>
+                            <div className="border rounded-lg overflow-hidden bg-gray-50">
+                              <img 
+                                src={getImageUrl(selectedStudent.aadharBack || '')} 
+                                alt="Aadhar Back" 
+                                className="w-full h-48 object-contain"
+                                onClick={() => window.open(getImageUrl(selectedStudent.aadharBack || ''), '_blank')}
+                                style={{ cursor: 'pointer' }}
+                                onError={(e) => {
+                                  const target = e.target as HTMLImageElement;
+                                  target.src = '/placeholder-image.png';
+                                }}
+                              />
+                            </div>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="w-full"
+                              onClick={() => window.open(getImageUrl(selectedStudent.aadharBack || ''), '_blank')}
+                            >
+                              <Download className="w-4 h-4 mr-2" />
+                              View Full Size
+                            </Button>
                           </div>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="w-full"
-                            onClick={() => window.open(selectedStudent.aadharBack, '_blank')}
-                          >
-                            <Download className="w-4 h-4 mr-2" />
-                            View Full Size
-                          </Button>
-                        </div>
-                      )}
+                        )}
                       {selectedStudent.passportPhoto && (
-                        <div className="space-y-2">
-                          <Label className="text-sm text-gray-600">Passport Size Photo</Label>
-                          <div className="border rounded-lg overflow-hidden">
-                            <img 
-                              src={selectedStudent.passportPhoto} 
-                              alt="Passport Photo" 
-                              className="w-full h-48 object-contain bg-gray-50"
-                              onClick={() => window.open(selectedStudent.passportPhoto, '_blank')}
-                              style={{ cursor: 'pointer' }}
-                            />
+                          <div className="space-y-2">
+                            <Label className="text-sm text-gray-600">Passport Size Photo</Label>
+                            <div className="border rounded-lg overflow-hidden bg-gray-50">
+                              <img 
+                                src={getImageUrl(selectedStudent.passportPhoto || '') || '#'} 
+                                alt="Passport Photo" 
+                                className="w-full h-48 object-contain"
+                                onClick={() => {
+                                  const url = getImageUrl(selectedStudent.passportPhoto || '');
+                                  if (url) window.open(url, '_blank');
+                                }}
+                                style={{ cursor: 'pointer' }}
+                                onError={(e) => {
+                                  const target = e.target as HTMLImageElement;
+                                  // Show error message if it's base64 HTML
+                                  if (selectedStudent.passportPhoto?.startsWith('data:text/html')) {
+                                    target.style.display = 'none';
+                                    if (!target.parentElement?.querySelector('.error-message')) {
+                                      const errorDiv = document.createElement('div');
+                                      errorDiv.className = 'error-message w-full h-48 flex items-center justify-center bg-red-50 text-red-600 text-sm p-4';
+                                      errorDiv.textContent = 'Image format not supported. Please use "Migrate to Firebase" button.';
+                                      target.parentElement?.appendChild(errorDiv);
+                                    }
+                                  } else {
+                                    target.src = '/placeholder-image.png';
+                                  }
+                                }}
+                              />
+                            </div>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="w-full"
+                              onClick={() => window.open(getImageUrl(selectedStudent.passportPhoto || ''), '_blank')}
+                            >
+                              <Download className="w-4 h-4 mr-2" />
+                              View Full Size
+                            </Button>
                           </div>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="w-full"
-                            onClick={() => window.open(selectedStudent.passportPhoto, '_blank')}
-                          >
-                            <Download className="w-4 h-4 mr-2" />
-                            View Full Size
-                          </Button>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <div className="text-center py-8 bg-gray-50 rounded-lg">

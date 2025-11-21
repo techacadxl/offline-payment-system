@@ -30,6 +30,13 @@ const nextConfig: NextConfig = {
       },
     ],
   },
+  webpack: (config, { isServer }) => {
+    if (isServer) {
+      config.externals = config.externals || [];
+      // Don't externalize xlsx for server-side
+    }
+    return config;
+  },
 };
 
 export default nextConfig;
