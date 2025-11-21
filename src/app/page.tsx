@@ -372,10 +372,6 @@ export default function Home() {
 
       const razorpay = RazorpayService.getInstance();
       const finalPrice = calculateFinalPrice(selectedCourse, scholarshipAmount, paymentType);
-        paymentType,
-        scholarshipAmount,
-        courseName: selectedCourse.courseName
-      });
 
       // Create order on server (sanitize fields)
       const safeDescription = `${(selectedCourse.courseName || 'Course').replace(/[^\w\s-]/g, '').slice(0, 80)} - Course Payment`;
