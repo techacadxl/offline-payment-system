@@ -156,7 +156,17 @@ export default function AdminEnrollmentDashboard() {
     const enrollmentStudents: Student[] = payments as Student[];
     
     // Convert imported students to Student format
-    const convertedImportedStudents: Student[] = importedStudents.map((student: any) => {
+    // Filter out Google signups - only show enrolled/admitted students
+    const convertedImportedStudents: Student[] = importedStudents
+      .filter((student: any) => {
+        // Exclude Google signups
+        const isGoogleSignup = 
+          student.source === 'google-signup' || 
+          student.createdVia === 'google' || 
+          (student.id && student.id.startsWith('google-'));
+        return !isGoogleSignup;
+      })
+      .map((student: any) => {
       // Try multiple name field variations
       const studentName = student.name || 
                          student.studentName || 

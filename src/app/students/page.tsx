@@ -78,13 +78,17 @@ export default function StudentsPage() {
     // Apply search filter
     if (searchTerm) {
       const searchLower = searchTerm.toLowerCase();
-      filtered = filtered.filter(student => 
-        student.name?.toLowerCase().includes(searchLower) ||
-        student.phone?.includes(searchTerm) ||
-        student.email?.toLowerCase().includes(searchLower) ||
-        student.course?.toLowerCase().includes(searchLower) ||
-        student.fatherName?.toLowerCase().includes(searchLower)
-      );
+      filtered = filtered.filter(student => {
+        // Convert phone to string to safely use includes
+        const phoneStr = String(student.phone || '');
+        return (
+          student.name?.toLowerCase().includes(searchLower) ||
+          phoneStr.includes(searchTerm) ||
+          student.email?.toLowerCase().includes(searchLower) ||
+          student.course?.toLowerCase().includes(searchLower) ||
+          student.fatherName?.toLowerCase().includes(searchLower)
+        );
+      });
     }
 
     // Apply course filter

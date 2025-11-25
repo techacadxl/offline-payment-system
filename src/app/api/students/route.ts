@@ -35,7 +35,18 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    let students = allDocs.map((docData) => {
+    let students = allDocs
+      // Filter out Google signups - only show enrolled/admitted students
+      .filter((docData) => {
+        const data = docData;
+        // Exclude Google signups
+        const isGoogleSignup = 
+          data.source === 'google-signup' || 
+          data.createdVia === 'google' || 
+          (data._docId && data._docId.startsWith('google-'));
+        return !isGoogleSignup;
+      })
+      .map((docData) => {
       const data = docData;
       const collectionName = data._collection || 'students';
       
@@ -100,9 +111,11 @@ export async function GET(request: NextRequest) {
     if (search) {
       const searchLower = search.toLowerCase();
       filteredStudents = students.filter((student: any) => {
+        // Convert phone to string to safely use includes
+        const phoneStr = String(student.phone || '');
         return (
           student.name?.toLowerCase().includes(searchLower) ||
-          student.phone?.includes(search) ||
+          phoneStr.includes(search) ||
           student.email?.toLowerCase().includes(searchLower) ||
           student.course?.toLowerCase().includes(searchLower) ||
           student.fatherName?.toLowerCase().includes(searchLower)
