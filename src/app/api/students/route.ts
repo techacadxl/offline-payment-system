@@ -10,22 +10,21 @@ export async function GET(request: NextRequest) {
     const pageSize = parseInt(searchParams.get('pageSize') || '50');
     const lastId = searchParams.get('lastId');
     
-    // Try both 'students' and 'admissions' collections
-    let snapshot;
-    let collectionName = 'students';
+    // Fetch from both 'students' and 'admissions' collections and merge them
+    let allDocs: any[] = [];
     
     try {
-      snapshot = await getDocs(collection(db, 'students'));
+      // Fetch from students collection
+      const studentsSnapshot = await getDocs(collection(db, 'students'));
+      studentsSnapshot.forEach((doc) => {
+        allDocs.push({ ...doc.data(), _docId: doc.id, _collection: 'students' });
+      });
       
-      // If students collection is empty, try admissions collection
-      if (snapshot.size === 0) {
-        const admissionsSnapshot = await getDocs(collection(db, 'admissions'));
-        
-        if (admissionsSnapshot.size > 0) {
-          snapshot = admissionsSnapshot;
-          collectionName = 'admissions';
-        }
-      }
+      // Fetch from admissions collection
+      const admissionsSnapshot = await getDocs(collection(db, 'admissions'));
+      admissionsSnapshot.forEach((doc) => {
+        allDocs.push({ ...doc.data(), _docId: doc.id, _collection: 'admissions' });
+      });
     } catch (error: any) {
       return NextResponse.json(
         { 
@@ -36,8 +35,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    let students = snapshot.docs.map(doc => {
-      const data = doc.data();
+    let students = allDocs.map((docData) => {
+      const data = docData;
+      const collectionName = data._collection || 'students';
       
       // Map admissions collection fields to students format
       const idProofFront = data.idProofFront || data.IdProofFront || data['Id Proof Front'] || data.id_proof_front || '';
@@ -56,11 +56,11 @@ export async function GET(request: NextRequest) {
                         '';
       
       const mappedData: any = {
-        id: doc.id,
+        id: data._docId || '',
         // Use the extracted name
         name: studentName,
         phone: data.phone || data.studentPhone || data.phoneNumber || data.Phone || data.PHONE || data['Phone Number'] || '',
-        email: data.email || data.studentEmail || data.Email || data.EMAIL || data.passportSizePicture || data.passportPic || '',
+        email: data.email || data.studentEmail || data.Email || data.EMAIL || '',
         course: data.course || data.courseName || data.Course || data.COURSE || '',
         fatherName: data.fatherName || data.FatherName || data['Father Name'] || data.father_name || '',
         fatherMobile: data.fatherMobile || data.fatherMobileNi || data.FatherMobile || data['Father Mobile Ni'] || data.father_mobile || '',
@@ -73,9 +73,9 @@ export async function GET(request: NextRequest) {
         status: data.status || 'active'
       };
       
-      // Keep all original data fields
+      // Keep all original data fields (except internal ones)
       Object.keys(data).forEach(key => {
-        if (!mappedData.hasOwnProperty(key)) {
+        if (!mappedData.hasOwnProperty(key) && !key.startsWith('_')) {
           mappedData[key] = data[key];
         }
       });

@@ -33,10 +33,10 @@ import {
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { RazorpayService, generateReceiptId } from '@/lib/payment-service';
-import { storage } from '@/lib/firebase';
+import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { auth } from '@/lib/firebase';
+import { GoogleAuthProvider, signInWithPopup, User } from 'firebase/auth';
+import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { NORMALIZED_ADMIN_EMAILS } from '@/lib/admin-emails';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 
@@ -157,7 +157,8 @@ export default function Home() {
   };
 
   const fetchStudentByEmailOnly = async (email: string) => {
-    const response = await fetch(`/api/students?search=${encodeURIComponent(email)}`);
+    // Use a large pageSize to ensure we get all matching students, or remove limit entirely
+    const response = await fetch(`/api/students?search=${encodeURIComponent(email)}&pageSize=0`);
     if (!response.ok) {
       return null;
     }
@@ -172,6 +173,46 @@ export default function Home() {
           (student.email || student.studentEmail || '').toLowerCase() === normalizedEmail
       ) || result.data[0]
     );
+  };
+
+  const sanitizeEmailForDocId = (email: string) =>
+    email.replace(/[^a-z0-9]/gi, '-').replace(/-+/g, '-');
+
+  const createStudentProfileFromGoogle = async (user: User) => {
+    const normalizedEmail = user.email?.toLowerCase().trim();
+    if (!normalizedEmail) {
+      return null;
+    }
+
+    const docId = `google-${sanitizeEmailForDocId(normalizedEmail)}`;
+    const nowIso = new Date().toISOString();
+
+    const baseProfile = {
+      name: user.displayName || 'Google Student',
+      email: normalizedEmail,
+      phone: user.phoneNumber || '',
+      avatarUrl: user.photoURL || '',
+      status: 'pending',
+      source: 'google-signup',
+      createdVia: 'google',
+    };
+
+    await setDoc(
+      doc(db, 'students', docId),
+      {
+        ...baseProfile,
+        createdAt: serverTimestamp(),
+        lastLoginAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return {
+      id: docId,
+      ...baseProfile,
+      createdAt: nowIso,
+      lastLoginAt: nowIso,
+    };
   };
 
   const handleGoogleSignIn = async () => {
@@ -203,9 +244,14 @@ export default function Home() {
         return;
       }
 
-      const student = await fetchStudentByEmailOnly(email);
+      let student = await fetchStudentByEmailOnly(email);
+
       if (!student) {
-        setLoginError('No student record found for this Google account. Please contact support.');
+        student = await createStudentProfileFromGoogle(result.user);
+      }
+
+      if (!student) {
+        setLoginError('We could not create a student profile for this Google account. Please try again.');
         return;
       }
 
@@ -2028,6 +2074,54 @@ export default function Home() {
                 <>
                   <LogIn className="w-4 h-4 mr-2" />
                   Login
+                </>
+              )}
+            </Button>
+            <div className="relative py-2">
+              <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t" />
+              </div>
+              <div className="relative flex justify-center text-xs uppercase">
+                <span className="bg-white px-2 text-gray-500">Or continue with</span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full flex items-center justify-center gap-2"
+              onClick={handleGoogleSignIn}
+              disabled={googleLoading}
+            >
+              {googleLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Signing in...
+                </>
+              ) : (
+                <>
+                  <svg
+                    className="h-4 w-4"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill="#4285F4"
+                      d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.48c-.28 1.43-1.12 2.64-2.39 3.45v2.85h3.86c2.25-2.08 3.55-5.15 3.55-8.33z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.96-1.07 7.95-2.9l-3.86-2.85c-1.08.72-2.47 1.15-4.09 1.15-3.15 0-5.82-2.13-6.78-4.99H1.26v3.13C3.24 21.45 7.28 24 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.22 14.41a7.19 7.19 0 01-.37-2.32c0-.8.14-1.57.37-2.31V6.65H1.26A11.94 11.94 0 000 12.09c0 1.92.46 3.74 1.26 5.44l3.96-3.12z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.76 0 3.34.61 4.59 1.8l3.43-3.43C17.95 1.08 15.23 0 12 0 7.28 0 3.24 2.55 1.26 6.65l3.96 3.13c.96-2.86 3.63-5.03 6.78-5.03z"
+                    />
+                  </svg>
+                  Sign in with Google
                 </>
               )}
             </Button>
