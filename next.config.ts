@@ -33,7 +33,7 @@ const nextConfig: NextConfig = {
   webpack: (config, { isServer }) => {
     if (isServer) {
       config.externals = config.externals || [];
-      // Don't externalize xlsx for server-side
+      // exceljs works fine with server-side rendering
     }
     return config;
   },

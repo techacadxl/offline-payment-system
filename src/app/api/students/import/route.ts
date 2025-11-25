@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import ExcelJS from 'exceljs';
 
 export async function POST(request: NextRequest) {
   try {
-    // Dynamic import for xlsx (server-side only)
-    const XLSX = await import('xlsx');
-    
     const formData = await request.formData();
     const file = formData.get('file') as File;
 
@@ -19,14 +17,33 @@ export async function POST(request: NextRequest) {
 
     // Read file as buffer
     const arrayBuffer = await file.arrayBuffer();
-    const workbook = XLSX.default.read(arrayBuffer, { type: 'buffer' });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(arrayBuffer);
     
     // Get first sheet
-    const sheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[sheetName];
+    const worksheet = workbook.worksheets[0];
     
-    // Convert to JSON
-    const data = XLSX.default.utils.sheet_to_json(worksheet, { raw: false });
+    // Convert to JSON - get headers from first row
+    const headers: string[] = [];
+    const firstRow = worksheet.getRow(1);
+    firstRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+      headers[colNumber - 1] = cell.value?.toString() || '';
+    });
+    
+    // Convert rows to JSON
+    const data: any[] = [];
+    worksheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return; // Skip header row
+      
+      const rowData: any = {};
+      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        const header = headers[colNumber - 1];
+        if (header) {
+          rowData[header] = cell.value?.toString() || '';
+        }
+      });
+      data.push(rowData);
+    });
 
     // Process and save to Firebase
     const students = [];

@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { collection, query, orderBy, onSnapshot, where, getDocs } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { db, auth } from '@/lib/firebase';
+import { signOut as firebaseSignOut } from 'firebase/auth';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -104,10 +105,10 @@ export default function AdminEnrollmentDashboard() {
   useEffect(() => {
     const checkAuth = () => {
       const isLoggedIn = localStorage.getItem('adminLoggedIn');
-      const adminUser = localStorage.getItem('adminUser');
+      const adminEmail = localStorage.getItem('adminEmail');
       
-      if (!isLoggedIn || !adminUser) {
-        router.push('/admin-login');
+      if (!isLoggedIn || !adminEmail) {
+        router.push('/');
         return;
       }
     };
@@ -226,10 +227,26 @@ export default function AdminEnrollmentDashboard() {
     return Array.from(new Set(studentsList.map((s: Student) => s.courseName))).filter(Boolean).sort();
   }, [studentsList]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // Check if user logged in with Google
+    const authMethod = localStorage.getItem('adminAuthMethod');
+    
+    // Sign out from Firebase if Google login was used
+    if (authMethod === 'google') {
+      try {
+        await firebaseSignOut(auth);
+      } catch (error) {
+        console.error('Error signing out from Firebase:', error);
+      }
+    }
+    
+    // Clear all admin session data
     localStorage.removeItem('adminLoggedIn');
     localStorage.removeItem('adminUser');
-    router.push('/admin-login');
+    localStorage.removeItem('adminEmail');
+    localStorage.removeItem('adminAuthMethod');
+    
+    router.push('/');
   };
 
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1501,20 +1518,22 @@ export default function AdminEnrollmentDashboard() {
     }
   };
 
-  // Helper function to convert base64 HTML to image URL
+  // Helper function to convert base64 HTML to image URL (for preview in img tag)
   const getImageUrl = (data: string): string => {
     if (!data || data.trim() === '') {
       return '';
     }
     
-    // If it's already a valid image base64 or URL, return as is
-    if (data.startsWith('data:image/')) {
-      return data;
+    const trimmedData = data.trim();
+    
+    // If it's already a valid image base64, return as is
+    if (trimmedData.startsWith('data:image/')) {
+      return trimmedData;
     }
     
     // If it's HTML base64, try to extract Google Drive link
-    if (data.startsWith('data:text/html')) {
-      const driveLink = extractDriveLinkFromBase64(data);
+    if (trimmedData.startsWith('data:text/html')) {
+      const driveLink = extractDriveLinkFromBase64(trimmedData);
       if (driveLink) {
         return driveLink;
       }
@@ -1522,13 +1541,115 @@ export default function AdminEnrollmentDashboard() {
       return '';
     }
     
-    // If it's a regular URL (Google Drive, Firebase Storage, etc.)
-    if (data.startsWith('http://') || data.startsWith('https://')) {
-      return data;
+    // For Firebase Storage URLs, return as is (they work directly in img tags)
+    if (trimmedData.includes('firebasestorage') || trimmedData.includes('firebase')) {
+      return trimmedData;
+    }
+    
+    // If it's a Google Drive view URL, convert to preview URL for img tag
+    if (trimmedData.includes('drive.google.com/file/d/') && trimmedData.includes('/view')) {
+      const fileIdMatch = trimmedData.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+      if (fileIdMatch && fileIdMatch[1]) {
+        // Use preview URL for img tag - but this might not work due to CORS
+        // So we'll return the view URL and let the browser handle it
+        return trimmedData;
+      }
+    }
+    
+    // If it's a Google Drive download URL, try to convert to view for preview
+    if (trimmedData.includes('drive.google.com/uc?export=download')) {
+      const fileIdMatch = trimmedData.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      if (fileIdMatch && fileIdMatch[1]) {
+        // Return view URL instead - might work better
+        return `https://drive.google.com/file/d/${fileIdMatch[1]}/view`;
+      }
+    }
+    
+    // If it's a regular URL, return as is
+    if (trimmedData.startsWith('http://') || trimmedData.startsWith('https://')) {
+      return trimmedData;
     }
     
     // Return as is for other cases
-    return data;
+    return trimmedData;
+  };
+
+  // Helper function to get full view URL (for clicking to view full size)
+  const getFullViewUrl = (data: string): string => {
+    if (!data || data.trim() === '') {
+      return '';
+    }
+    
+    const trimmedData = data.trim();
+    
+    // If it's already a valid image base64, return as is
+    if (trimmedData.startsWith('data:image/')) {
+      return trimmedData;
+    }
+    
+    // If it's HTML base64, try to extract Google Drive link and convert to view URL
+    if (trimmedData.startsWith('data:text/html')) {
+      try {
+        const base64Part = trimmedData.split(',')[1] || trimmedData;
+        const htmlContent = atob(base64Part);
+        
+        // Try to find Google Drive file ID
+        const patterns = [
+          /\/file\/d\/([a-zA-Z0-9_-]+)/,
+          /id=([a-zA-Z0-9_-]+)/,
+          /"fileId":"([a-zA-Z0-9_-]+)"/,
+        ];
+        
+        for (const pattern of patterns) {
+          const match = htmlContent.match(pattern);
+          if (match && match[1]) {
+            const fileId = match[1];
+            // Use view URL for full viewing
+            return `https://drive.google.com/file/d/${fileId}/view`;
+          }
+        }
+      } catch (error) {
+        // Fallback to regular extraction
+        const driveLink = extractDriveLinkFromBase64(trimmedData);
+        if (driveLink) {
+          // Convert download URL to view URL
+          const fileIdMatch = driveLink.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+          if (fileIdMatch && fileIdMatch[1]) {
+            return `https://drive.google.com/file/d/${fileIdMatch[1]}/view`;
+          }
+          return driveLink;
+        }
+      }
+      return '';
+    }
+    
+    // If it's a Google Drive download/preview URL, convert to view URL
+    if (trimmedData.includes('drive.google.com/uc?')) {
+      const fileIdMatch = trimmedData.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      if (fileIdMatch && fileIdMatch[1]) {
+        return `https://drive.google.com/file/d/${fileIdMatch[1]}/view`;
+      }
+    }
+    
+    // If it's a Google Drive file URL, ensure it's a view URL
+    if (trimmedData.includes('drive.google.com/file/d/')) {
+      // If it already has /view, return as is
+      if (trimmedData.includes('/view')) {
+        return trimmedData;
+      }
+      // Otherwise, add /view
+      const fileIdMatch = trimmedData.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+      if (fileIdMatch && fileIdMatch[1]) {
+        return `https://drive.google.com/file/d/${fileIdMatch[1]}/view`;
+      }
+    }
+    
+    // For Firebase Storage or other URLs, return as is
+    if (trimmedData.startsWith('http://') || trimmedData.startsWith('https://')) {
+      return trimmedData;
+    }
+    
+    return trimmedData;
   };
 
   // Render student management UI
@@ -1944,11 +2065,28 @@ export default function AdminEnrollmentDashboard() {
                     <FileText className="w-5 h-5 text-orange-600" />
                     Identity Documents
                   </h3>
-                  {selectedStudent.documentsUploaded ? (
-                    <div className="space-y-4">
-                      {/* Migration Button for Google Drive Links or Base64 HTML */}
-                      {((selectedStudent.aadharFront && (selectedStudent.aadharFront.includes('drive.google.com') || selectedStudent.aadharFront.startsWith('data:text/html'))) || 
-                        (selectedStudent.passportPhoto && (selectedStudent.passportPhoto.includes('drive.google.com') || selectedStudent.passportPhoto.startsWith('data:text/html')))) && (
+                  {(() => {
+                    // Check if student has documents uploaded flag set OR has any document URLs
+                    const hasAadharFront = (selectedStudent as any).aadharFront || (selectedStudent as any).idProofFront;
+                    const hasAadharBack = (selectedStudent as any).aadharBack || (selectedStudent as any).idProofBack;
+                    const hasPassportPhoto = selectedStudent.passportPhoto;
+                    const hasDocuments = selectedStudent.documentsUploaded || hasAadharFront || hasAadharBack || hasPassportPhoto;
+
+
+                    if (!hasDocuments) {
+                      return (
+                        <div className="text-center py-8 bg-gray-50 rounded-lg">
+                          <FileText className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                          <p className="text-gray-600">Documents not uploaded yet</p>
+                        </div>
+                      );
+                    }
+                    
+                    return (
+                      <div className="space-y-4">
+                        {/* Migration Button for Google Drive Links or Base64 HTML */}
+                        {((hasAadharFront && (String(hasAadharFront).includes('drive.google.com') || String(hasAadharFront).startsWith('data:text/html'))) || 
+                          (hasPassportPhoto && (hasPassportPhoto.includes('drive.google.com') || hasPassportPhoto.startsWith('data:text/html')))) && (
                         <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
                           <div className="flex items-center justify-between">
                             <div>
@@ -1991,123 +2129,195 @@ export default function AdminEnrollmentDashboard() {
                       )}
                       
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        {selectedStudent.aadharFront && (
-                          <div className="space-y-2">
-                            <Label className="text-sm text-gray-600">Aadhar Card (Front)</Label>
-                            <div className="border rounded-lg overflow-hidden bg-gray-50">
-                              <img 
-                                src={getImageUrl(selectedStudent.aadharFront || '') || '#'} 
-                                alt="Aadhar Front" 
-                                className="w-full h-48 object-contain"
-                                onClick={() => {
-                                  const url = getImageUrl(selectedStudent.aadharFront || '');
-                                  if (url) window.open(url, '_blank');
-                                }}
-                                style={{ cursor: 'pointer' }}
-                                onError={(e) => {
-                                  const target = e.target as HTMLImageElement;
-                                  // Show error message if it's base64 HTML
-                                  if (selectedStudent.aadharFront?.startsWith('data:text/html')) {
-                                    target.style.display = 'none';
-                                    if (!target.parentElement?.querySelector('.error-message')) {
-                                      const errorDiv = document.createElement('div');
-                                      errorDiv.className = 'error-message w-full h-48 flex items-center justify-center bg-red-50 text-red-600 text-sm p-4';
-                                      errorDiv.textContent = 'Image format not supported. Please use "Migrate to Firebase" button.';
-                                      target.parentElement?.appendChild(errorDiv);
+                        {(() => {
+                          const docUrl = (selectedStudent as any).aadharFront || (selectedStudent as any).idProofFront || '';
+                          if (!docUrl) return null;
+
+                          console.log('Aadhar Front docUrl:', docUrl);
+
+                          // For preview, use the URL directly
+                          let previewUrl = docUrl;
+                          if (docUrl.startsWith('data:text/html')) {
+                            // Extract from base64 HTML
+                            const extracted = extractDriveLinkFromBase64(docUrl);
+                            previewUrl = extracted || docUrl;
+                          }
+
+                          console.log('Aadhar Front previewUrl:', previewUrl);
+                          
+                          // For clicking, process the URL to ensure it's viewable
+                          const handleClick = () => {
+                            let clickUrl = docUrl;
+
+                            if (docUrl.startsWith('data:text/html')) {
+                              clickUrl = extractDriveLinkFromBase64(docUrl) || docUrl;
+                            }
+
+                            if (clickUrl && clickUrl.trim() !== '') {
+                              window.open(clickUrl, '_blank');
+                            }
+                          };
+                          
+                          return (
+                            <div className="space-y-2">
+                              <Label className="text-sm text-gray-600">Aadhar Card (Front)</Label>
+                              <div className="border rounded-lg overflow-hidden bg-gray-50">
+                                <img 
+                                  src={previewUrl || '#'} 
+                                  alt="Aadhar Front" 
+                                  className="w-full h-48 object-contain"
+                                  onClick={handleClick}
+                                  style={{ cursor: 'pointer' }}
+                                  onError={(e) => {
+                                    const target = e.target as HTMLImageElement;
+                                    if (docUrl.startsWith('data:text/html')) {
+                                      target.style.display = 'none';
+                                      if (!target.parentElement?.querySelector('.error-message')) {
+                                        const errorDiv = document.createElement('div');
+                                        errorDiv.className = 'error-message w-full h-48 flex items-center justify-center bg-red-50 text-red-600 text-sm p-4';
+                                        errorDiv.textContent = 'Image format not supported. Please use "Migrate to Firebase" button.';
+                                        target.parentElement?.appendChild(errorDiv);
+                                      }
+                                    } else if (target.src !== docUrl) {
+                                      target.src = docUrl;
                                     }
-                                  } else {
-                                    target.src = '/placeholder-image.png';
-                                  }
-                                }}
-                              />
+                                  }}
+                                />
+                              </div>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="w-full"
+                                onClick={handleClick}
+                              >
+                                <Download className="w-4 h-4 mr-2" />
+                                View Full Size
+                              </Button>
                             </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="w-full"
-                              onClick={() => window.open(getImageUrl(selectedStudent.aadharFront || ''), '_blank')}
-                            >
-                              <Download className="w-4 h-4 mr-2" />
-                              View Full Size
-                            </Button>
-                          </div>
-                        )}
-                      {selectedStudent.aadharBack && (
-                          <div className="space-y-2">
-                            <Label className="text-sm text-gray-600">Aadhar Card (Back)</Label>
-                            <div className="border rounded-lg overflow-hidden bg-gray-50">
-                              <img 
-                                src={getImageUrl(selectedStudent.aadharBack || '')} 
-                                alt="Aadhar Back" 
-                                className="w-full h-48 object-contain"
-                                onClick={() => window.open(getImageUrl(selectedStudent.aadharBack || ''), '_blank')}
-                                style={{ cursor: 'pointer' }}
-                                onError={(e) => {
-                                  const target = e.target as HTMLImageElement;
-                                  target.src = '/placeholder-image.png';
-                                }}
-                              />
-                            </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="w-full"
-                              onClick={() => window.open(getImageUrl(selectedStudent.aadharBack || ''), '_blank')}
-                            >
-                              <Download className="w-4 h-4 mr-2" />
-                              View Full Size
-                            </Button>
-                          </div>
-                        )}
-                      {selectedStudent.passportPhoto && (
-                          <div className="space-y-2">
-                            <Label className="text-sm text-gray-600">Passport Size Photo</Label>
-                            <div className="border rounded-lg overflow-hidden bg-gray-50">
-                              <img 
-                                src={getImageUrl(selectedStudent.passportPhoto || '') || '#'} 
-                                alt="Passport Photo" 
-                                className="w-full h-48 object-contain"
-                                onClick={() => {
-                                  const url = getImageUrl(selectedStudent.passportPhoto || '');
-                                  if (url) window.open(url, '_blank');
-                                }}
-                                style={{ cursor: 'pointer' }}
-                                onError={(e) => {
-                                  const target = e.target as HTMLImageElement;
-                                  // Show error message if it's base64 HTML
-                                  if (selectedStudent.passportPhoto?.startsWith('data:text/html')) {
-                                    target.style.display = 'none';
-                                    if (!target.parentElement?.querySelector('.error-message')) {
-                                      const errorDiv = document.createElement('div');
-                                      errorDiv.className = 'error-message w-full h-48 flex items-center justify-center bg-red-50 text-red-600 text-sm p-4';
-                                      errorDiv.textContent = 'Image format not supported. Please use "Migrate to Firebase" button.';
-                                      target.parentElement?.appendChild(errorDiv);
+                          );
+                        })()}
+                      {(() => {
+                          const docUrl = (selectedStudent as any).aadharBack || (selectedStudent as any).idProofBack || '';
+                          if (!docUrl) return null;
+                          
+                          // For preview, try to get a viewable URL
+                          let previewUrl = docUrl;
+                          if (docUrl.startsWith('data:text/html')) {
+                            previewUrl = extractDriveLinkFromBase64(docUrl) || '';
+                          } else if (docUrl.includes('drive.google.com/file/d/') && !docUrl.includes('/view')) {
+                            const fileIdMatch = docUrl.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+                            if (fileIdMatch) {
+                              previewUrl = `https://drive.google.com/file/d/${fileIdMatch[1]}/view`;
+                            }
+                          }
+                          
+                          // For clicking, process the URL to ensure it's viewable
+                          const handleClick = () => {
+                            let clickUrl = docUrl;
+
+                            if (docUrl.startsWith('data:text/html')) {
+                              clickUrl = extractDriveLinkFromBase64(docUrl) || docUrl;
+                            }
+
+                            if (clickUrl && clickUrl.trim() !== '') {
+                              window.open(clickUrl, '_blank');
+                            }
+                          };
+                          
+                          return (
+                            <div className="space-y-2">
+                              <Label className="text-sm text-gray-600">Aadhar Card (Back)</Label>
+                              <div className="border rounded-lg overflow-hidden bg-gray-50">
+                                <img 
+                                  src={previewUrl || '#'} 
+                                  alt="Aadhar Back" 
+                                  className="w-full h-48 object-contain"
+                                  onClick={handleClick}
+                                  style={{ cursor: 'pointer' }}
+                                  onError={(e) => {
+                                    const target = e.target as HTMLImageElement;
+                                    if (target.src !== docUrl) {
+                                      target.src = docUrl;
                                     }
-                                  } else {
-                                    target.src = '/placeholder-image.png';
-                                  }
-                                }}
-                              />
+                                  }}
+                                />
+                              </div>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="w-full"
+                                onClick={handleClick}
+                              >
+                                <Download className="w-4 h-4 mr-2" />
+                                View Full Size
+                              </Button>
                             </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="w-full"
-                              onClick={() => window.open(getImageUrl(selectedStudent.passportPhoto || ''), '_blank')}
-                            >
-                              <Download className="w-4 h-4 mr-2" />
-                              View Full Size
-                            </Button>
-                          </div>
-                        )}
+                          );
+                        })()}
+                      {selectedStudent.passportPhoto && (() => {
+                          const photoUrl = selectedStudent.passportPhoto || '';
+                          
+                          // For preview
+                          let previewUrl = photoUrl;
+                          if (photoUrl.startsWith('data:text/html')) {
+                            previewUrl = extractDriveLinkFromBase64(photoUrl) || photoUrl;
+                          }
+
+                          // For clicking
+                          const handleClick = () => {
+                            let clickUrl = photoUrl;
+
+                            if (photoUrl.startsWith('data:text/html')) {
+                              clickUrl = extractDriveLinkFromBase64(photoUrl) || photoUrl;
+                            }
+
+                            if (clickUrl && clickUrl.trim() !== '') {
+                              window.open(clickUrl, '_blank');
+                            }
+                          };
+                          
+                          return (
+                            <div className="space-y-2">
+                              <Label className="text-sm text-gray-600">Passport Size Photo</Label>
+                              <div className="border rounded-lg overflow-hidden bg-gray-50">
+                                <img 
+                                  src={previewUrl || '#'} 
+                                  alt="Passport Photo" 
+                                  className="w-full h-48 object-contain"
+                                  onClick={handleClick}
+                                  style={{ cursor: 'pointer' }}
+                                  onError={(e) => {
+                                    const target = e.target as HTMLImageElement;
+                                    if (photoUrl.startsWith('data:text/html')) {
+                                      target.style.display = 'none';
+                                      if (!target.parentElement?.querySelector('.error-message')) {
+                                        const errorDiv = document.createElement('div');
+                                        errorDiv.className = 'error-message w-full h-48 flex items-center justify-center bg-red-50 text-red-600 text-sm p-4';
+                                        errorDiv.textContent = 'Image format not supported. Please use "Migrate to Firebase" button.';
+                                        target.parentElement?.appendChild(errorDiv);
+                                      }
+                                    } else if (target.src !== photoUrl) {
+                                      target.src = photoUrl;
+                                    }
+                                  }}
+                                />
+                              </div>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="w-full"
+                                onClick={handleClick}
+                              >
+                                <Download className="w-4 h-4 mr-2" />
+                                View Full Size
+                              </Button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
-                  ) : (
-                    <div className="text-center py-8 bg-gray-50 rounded-lg">
-                      <FileText className="w-12 h-12 text-gray-400 mx-auto mb-2" />
-                      <p className="text-gray-600">Documents not uploaded yet</p>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
               </CardContent>
             </Card>

@@ -21,13 +21,24 @@ import {
   Clock,
   TrendingUp,
   Loader2,
-  Info
+  Info,
+  LogIn,
+  Eye,
+  EyeOff,
+  UserCircle,
+  LogOut as LogOutIcon,
+  Mail,
+  Phone
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { RazorpayService, generateReceiptId } from '@/lib/payment-service';
 import { storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { NORMALIZED_ADMIN_EMAILS } from '@/lib/admin-emails';
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 
 interface Course {
   id: string;
@@ -97,6 +108,115 @@ export default function Home() {
     aadharBack: false,
     passportPhoto: false,
   });
+
+  // Login state
+  const [showLoginDialog, setShowLoginDialog] = useState(false);
+  const [loginData, setLoginData] = useState({
+    email: '',
+    password: ''
+  });
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [studentProfile, setStudentProfile] = useState<any | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const storedStudent = localStorage.getItem('studentData');
+    if (storedStudent) {
+      try {
+        setStudentProfile(JSON.parse(storedStudent));
+      } catch (error) {
+        console.error('Failed to parse stored student data:', error);
+      }
+    }
+  }, []);
+
+  const handleStudentSession = (student: any) => {
+    setStudentProfile(student);
+    setShowLoginDialog(false);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('studentLoggedIn', 'true');
+      localStorage.setItem('studentId', student.id || student.enrollmentId || '');
+      localStorage.setItem('studentEmail', (student.email || student.studentEmail || '').toLowerCase());
+      localStorage.setItem('studentData', JSON.stringify(student));
+    }
+  };
+
+  const handleStudentLogout = () => {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('studentLoggedIn');
+      localStorage.removeItem('studentId');
+      localStorage.removeItem('studentEmail');
+      localStorage.removeItem('studentData');
+    }
+    setStudentProfile(null);
+    setProfileOpen(false);
+  };
+
+  const fetchStudentByEmailOnly = async (email: string) => {
+    const response = await fetch(`/api/students?search=${encodeURIComponent(email)}`);
+    if (!response.ok) {
+      return null;
+    }
+    const result = await response.json();
+    if (!result?.success || !Array.isArray(result.data)) {
+      return null;
+    }
+    const normalizedEmail = email.toLowerCase();
+    return (
+      result.data.find(
+        (student: any) =>
+          (student.email || student.studentEmail || '').toLowerCase() === normalizedEmail
+      ) || result.data[0]
+    );
+  };
+
+  const handleGoogleSignIn = async () => {
+    try {
+      setLoginError('');
+      setGoogleLoading(true);
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const result = await signInWithPopup(auth, provider);
+      const email = result.user.email?.toLowerCase().trim();
+
+      if (!email) {
+        setLoginError('Google account has no email address associated with it.');
+        return;
+      }
+
+      if (NORMALIZED_ADMIN_EMAILS.includes(email)) {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('adminLoggedIn', 'true');
+          localStorage.setItem('adminEmail', email);
+          if (result.user.displayName) {
+            localStorage.setItem('adminUser', result.user.displayName);
+          } else {
+            localStorage.removeItem('adminUser');
+          }
+          localStorage.setItem('adminAuthMethod', 'google');
+        }
+        router.push('/admin-dashboard');
+        return;
+      }
+
+      const student = await fetchStudentByEmailOnly(email);
+      if (!student) {
+        setLoginError('No student record found for this Google account. Please contact support.');
+        return;
+      }
+
+      handleStudentSession(student);
+    } catch (error: any) {
+      console.error('Google sign-in failed:', error);
+      setLoginError(error?.message || 'Google sign-in failed. Please try again.');
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   // Utility function for consistent number formatting
   const formatNumber = (num: number): string => {
@@ -694,6 +814,39 @@ export default function Home() {
     fetchCourses();
   }, []);
 
+  // Handle login
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginLoading(true);
+    setLoginError('');
+
+    try {
+      const emailOrUsername = loginData.email.trim();
+      
+      // Student login - verify student exists (must be email format)
+      if (!emailOrUsername.includes('@')) {
+        setLoginError('Please enter a valid email address for student login.');
+        setLoginLoading(false);
+        return;
+      }
+
+      const email = emailOrUsername.toLowerCase().trim();
+      const response = await fetch(`/api/auth/student?email=${encodeURIComponent(email)}&phone=${encodeURIComponent(loginData.password)}`);
+      const data = await response.json();
+
+      if (data.success && data.student) {
+        handleStudentSession(data.student);
+      } else {
+        setLoginError(data.error || 'Invalid email or phone number. Please check your credentials.');
+      }
+    } catch (error: any) {
+      setLoginError('Login failed. Please try again.');
+      console.error('Login error:', error);
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
   const stats = [
     { label: 'Students Enrolled', value: '2,500+', icon: Users },
     { label: 'Courses Available', value: '15+', icon: BookOpen },
@@ -717,8 +870,97 @@ export default function Home() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Shield className="w-4 h-4 text-green-600" />
-              <span className="text-sm text-green-600 font-medium">Secure Platform</span>
+              {studentProfile ? (
+                <Popover open={profileOpen} onOpenChange={setProfileOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      className="flex items-center gap-2 border-orange-200 text-orange-700 hover:bg-orange-50"
+                    >
+                      <UserCircle className="w-5 h-5" />
+                      <span className="font-semibold">
+                        {studentProfile.name || 'Student Profile'}
+                      </span>
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-72">
+                    <div className="space-y-3">
+                      <div>
+                        <p className="text-xs uppercase text-gray-500">Logged in as</p>
+                        <p className="text-lg font-semibold text-gray-900">
+                          {studentProfile.name || 'N/A'}
+                        </p>
+                      </div>
+                      <div className="space-y-2 text-sm text-gray-700">
+                        <div className="flex items-center gap-2">
+                          <Mail className="w-4 h-4 text-gray-400" />
+                          <span>{studentProfile.email || studentProfile.studentEmail || 'N/A'}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Phone className="w-4 h-4 text-gray-400" />
+                          <span>{studentProfile.phone || studentProfile.studentPhone || 'N/A'}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <GraduationCap className="w-4 h-4 text-gray-400" />
+                          <span>{studentProfile.course || studentProfile.courseName || 'Not Assigned'}</span>
+                        </div>
+                      </div>
+                      <Button
+                        variant="destructive"
+                        className="w-full flex items-center gap-2"
+                        onClick={handleStudentLogout}
+                      >
+                        <LogOutIcon className="w-4 h-4" />
+                        Logout
+                      </Button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              ) : (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={handleGoogleSignIn}
+                    disabled={googleLoading}
+                    className="flex items-center gap-2 border-gray-300"
+                  >
+                    {googleLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <svg
+                        className="w-4 h-4"
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 533.5 544.3"
+                      >
+                        <path
+                          d="M533.5 278.4c0-17.4-1.5-34.1-4.4-50.4H272v95.4h146.9c-6.3 34.2-25.2 63.2-53.7 82.5v68h86.7c50.7-46.7 81.6-115.5 81.6-195.5z"
+                          fill="#4285f4"
+                        />
+                        <path
+                          d="M272 544.3c72.9 0 134.1-24.2 178.8-65.8l-86.7-68c-24.1 16.2-55 25.7-92.1 25.7-70.8 0-130.8-47.8-152.3-112.1h-89.4v70.3c44.9 88.8 137.2 149.9 241.7 149.9z"
+                          fill="#34a853"
+                        />
+                        <path
+                          d="M119.7 324.1c-10.7-31.9-10.7-66.3 0-98.2V155.6h-89.5c-38.4 76.8-38.4 167.9 0 244.7l89.5-76.2z"
+                          fill="#fbbc04"
+                        />
+                        <path
+                          d="M272 107.7c39.6-.6 77.6 14.3 106.4 41.5l79.5-79.5C407.5 24.3 341.5-.2 272 0 167.4 0 75.2 61.1 30.2 149.9l89.5 70.3C141.1 155.2 201.2 107.7 272 107.7z"
+                          fill="#ea4335"
+                        />
+                      </svg>
+                    )}
+                    <span className="font-semibold">Sign in with Google</span>
+                  </Button>
+                  <Button
+                    onClick={() => setShowLoginDialog(true)}
+                    className="flex items-center gap-2 bg-gradient-to-r from-orange-600 to-red-600 hover:from-orange-700 hover:to-red-700 text-white font-semibold shadow-lg hover:shadow-xl transition-all duration-300"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    Login
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1715,6 +1957,81 @@ export default function Home() {
               </Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Login Dialog */}
+      <Dialog open={showLoginDialog} onOpenChange={setShowLoginDialog}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-2xl font-bold text-center">Student Login</DialogTitle>
+            <DialogDescription className="text-center">
+              Enter your email and phone number to access your dashboard
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="login-email">Email Address</Label>
+              <Input
+                id="login-email"
+                type="text"
+                placeholder="your.email@example.com"
+                value={loginData.email}
+                onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
+                required
+              />
+              <p className="text-xs text-gray-500">Use the email registered with your course.</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="login-password">Phone Number (Password)</Label>
+              <div className="relative">
+                <Input
+                  id="login-password"
+                  type={showLoginPassword ? 'text' : 'password'}
+                  placeholder="Enter your phone number"
+                  value={loginData.password}
+                  onChange={(e) => setLoginData({ ...loginData, password: e.target.value })}
+                  required
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent"
+                  onClick={() => setShowLoginPassword(!showLoginPassword)}
+                >
+                  {showLoginPassword ? (
+                    <EyeOff className="h-4 w-4 text-gray-400" />
+                  ) : (
+                    <Eye className="h-4 w-4 text-gray-400" />
+                  )}
+                </Button>
+              </div>
+              <p className="text-xs text-gray-500">Enter the phone number linked to your account.</p>
+            </div>
+            {loginError && (
+              <div className="bg-red-50 border border-red-200 rounded-lg p-3">
+                <p className="text-sm text-red-700">{loginError}</p>
+              </div>
+            )}
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={loginLoading}
+            >
+              {loginLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Logging in...
+                </>
+              ) : (
+                <>
+                  <LogIn className="w-4 h-4 mr-2" />
+                  Login
+                </>
+              )}
+            </Button>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
