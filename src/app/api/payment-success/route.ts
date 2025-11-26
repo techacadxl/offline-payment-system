@@ -77,11 +77,58 @@ export async function POST(request: NextRequest) {
     console.log('✅ [SERVER] Enrollment saved with ID:', enrollmentRef.id);
     console.log('📚 Course ID:', courseId);
     console.log('👤 Enrollment ID:', enrollmentRef.id);
+    
+    // Also save to admissions collection for easy viewing
+    const admissionData = {
+      // Student Information (matching admissions collection structure)
+      name: studentDetails.name || '',
+      email: studentDetails.email,
+      phone: studentDetails.phone,
+      
+      // Course Information
+      course: courseDetails.courseName,
+      courseId: courseId,
+      
+      // Payment Information
+      paymentAmount: paymentDetails.amount,
+      paymentCurrency: paymentDetails.currency || 'INR',
+      paymentType: paymentType || 'full',
+      
+      // Scholarship Information
+      scholarshipPercentage: scholarshipAmount || '0',
+      
+      // Razorpay Details
+      razorpayOrderId: razorpayOrderId,
+      razorpayPaymentId: razorpayPaymentId,
+      razorpaySignature: razorpaySignature,
+      
+      // Additional fields
+      idProofFront: null,
+      idProofBack: null,
+      passportPic: null,
+      
+      // Timestamps
+      createdAt: serverTimestamp(),
+      paymentDate: serverTimestamp(),
+      
+      // Status
+      status: 'completed',
+      paymentStatus: 'success',
+      enrollmentId: enrollmentRef.id,
+    };
+    
+    const admissionRef = await addDoc(
+      collection(db, 'admissions'),
+      admissionData
+    );
+    
+    console.log('✅ [SERVER] Admission saved with ID:', admissionRef.id);
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
 
     return NextResponse.json({
       success: true,
       enrollmentId: enrollmentRef.id,
+      admissionId: admissionRef.id,
       courseId: courseId,
       message: 'Enrollment saved successfully'
     });

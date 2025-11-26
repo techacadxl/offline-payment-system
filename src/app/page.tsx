@@ -28,7 +28,11 @@ import {
   UserCircle,
   LogOut as LogOutIcon,
   Mail,
-  Phone
+  Phone,
+  Link2,
+  Copy,
+  Check,
+  Share2
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
@@ -121,6 +125,14 @@ export default function Home() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [studentProfile, setStudentProfile] = useState<any | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  
+  // Payment Link Generator states
+  const [generatedPaymentLink, setGeneratedPaymentLink] = useState<{
+    url: string;
+    amount: number;
+  } | null>(null);
+  const [generatingPaymentLink, setGeneratingPaymentLink] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -512,6 +524,65 @@ export default function Home() {
     } else {
       setPaymentType('registration');
     }
+    // Reset payment link when opening enrollment
+    setGeneratedPaymentLink(null);
+    setLinkCopied(false);
+  };
+
+  const handleGeneratePaymentLink = async () => {
+    if (!selectedCourse || !studentDetails.name || !studentDetails.email || !studentDetails.phone) {
+      alert('Please fill in all required student details first');
+      return;
+    }
+
+    setGeneratingPaymentLink(true);
+    try {
+      const finalPrice = calculateFinalPrice(selectedCourse, scholarshipAmount, paymentType);
+      const response = await fetch('/api/shareable-payment-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentDetails,
+          courseDetails: selectedCourse,
+          scholarshipAmount: scholarshipAmount || '0',
+          paymentType,
+          amount: finalPrice,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        const errorMsg = errorData.error || errorData.details || 'Failed to generate payment link';
+        console.error('API Error:', errorData);
+        alert(`${errorMsg}${errorData.code ? ` (Code: ${errorData.code})` : ''}`);
+        return;
+      }
+
+      const data = await response.json();
+      if (data.success) {
+        setGeneratedPaymentLink({
+          url: data.url,
+          amount: finalPrice,
+        });
+        setLinkCopied(false);
+      } else {
+        const errorMsg = data.error || data.details || 'Failed to generate payment link';
+        alert(`${errorMsg}${data.code ? ` (Code: ${data.code})` : ''}`);
+      }
+    } catch (error: any) {
+      console.error('Error generating payment link:', error);
+      alert(`Failed to generate payment link: ${error.message || 'Please check your connection and try again.'}`);
+    } finally {
+      setGeneratingPaymentLink(false);
+    }
+  };
+
+  const copyPaymentLinkToClipboard = () => {
+    if (generatedPaymentLink?.url) {
+      navigator.clipboard.writeText(generatedPaymentLink.url);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    }
   };
 
   const handlePayment = async () => {
@@ -622,6 +693,17 @@ export default function Home() {
             });
             
             setPaymentSuccess(true);
+            
+            // Redirect to document upload page after 2 seconds
+            setTimeout(() => {
+              const params = new URLSearchParams({
+                admissionId: result.admissionId || '',
+                enrollmentId: result.enrollmentId || '',
+                courseId: result.courseId || selectedCourse.id || '',
+                email: studentDetails.email || '',
+              });
+              router.push(`/upload-documents?${params.toString()}`);
+            }, 2000);
           } else {
             setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed.`);
             
@@ -672,8 +754,13 @@ export default function Home() {
     } catch (error: any) {
       // If user closed the Razorpay modal, do not show any alert
       const message = error?.message || '';
-      if (message.toLowerCase().includes('cancelled')) {
-        // Payment cancelled by user
+      if (message.toLowerCase().includes('cancelled') || message.toLowerCase().includes('payment cancelled')) {
+        // Payment cancelled by user - don't show error
+        console.log('Payment cancelled by user');
+      } else {
+        // Show actual error message to user
+        console.error('Payment error:', error);
+        alert(`Payment Error: ${message || 'An error occurred while processing your payment. Please check your Razorpay configuration.'}`);
       }
     } finally {
       setPaymentLoading(false);
@@ -904,27 +991,27 @@ export default function Home() {
     <div className="min-h-screen bg-white">
       {/* Header */}
       <header className="bg-white border-b border-gray-100 sticky top-0 z-50 backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-gradient-to-r from-orange-500 to-red-500 rounded-xl flex items-center justify-center shadow-lg">
-                <BookOpen className="w-6 h-6 text-white" />
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-8">
+          <div className="flex justify-between items-center h-14 sm:h-16">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-orange-500 to-red-500 rounded-xl flex items-center justify-center shadow-lg flex-shrink-0">
+                <BookOpen className="w-4 h-4 sm:w-6 sm:h-6 text-white" />
               </div>
-              <div>
-                <h1 className="text-xl font-bold text-gray-900">AcadXL Student Portal</h1>
-                <p className="text-sm text-gray-600">Course Enrollment & Payment Platform</p>
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-lg md:text-xl font-bold text-gray-900 truncate">AcadXL Student Portal</h1>
+                <p className="hidden sm:block text-xs sm:text-sm text-gray-600">Course Enrollment & Payment Platform</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
               {studentProfile ? (
                 <Popover open={profileOpen} onOpenChange={setProfileOpen}>
                   <PopoverTrigger asChild>
                     <Button
                       variant="outline"
-                      className="flex items-center gap-2 border-orange-200 text-orange-700 hover:bg-orange-50"
+                      className="flex items-center gap-1 sm:gap-2 border-orange-200 text-orange-700 hover:bg-orange-50 text-xs sm:text-sm px-2 sm:px-4 py-1.5 sm:py-2"
                     >
-                      <UserCircle className="w-5 h-5" />
-                      <span className="font-semibold">
+                      <UserCircle className="w-4 h-4 sm:w-5 sm:h-5" />
+                      <span className="font-semibold truncate max-w-[100px] sm:max-w-none">
                         {studentProfile.name || 'Student Profile'}
                       </span>
                     </Button>
@@ -968,13 +1055,13 @@ export default function Home() {
                     variant="outline"
                     onClick={handleGoogleSignIn}
                     disabled={googleLoading}
-                    className="flex items-center gap-2 border-gray-300"
+                    className="flex items-center gap-1 sm:gap-2 border-gray-300 text-xs sm:text-sm px-2 sm:px-4 py-1.5 sm:py-2"
                   >
                     {googleLoading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-3 h-3 sm:w-4 sm:h-4 animate-spin" />
                     ) : (
                       <svg
-                        className="w-4 h-4"
+                        className="w-3 h-3 sm:w-4 sm:h-4 flex-shrink-0"
                         xmlns="http://www.w3.org/2000/svg"
                         viewBox="0 0 533.5 544.3"
                       >
@@ -996,14 +1083,15 @@ export default function Home() {
                         />
                       </svg>
                     )}
-                    <span className="font-semibold">Sign in with Google</span>
+                    <span className="font-semibold hidden sm:inline">Sign in with Google</span>
+                    <span className="font-semibold sm:hidden">Google</span>
                   </Button>
                   <Button
                     onClick={() => setShowLoginDialog(true)}
-                    className="flex items-center gap-2 bg-gradient-to-r from-orange-600 to-red-600 hover:from-orange-700 hover:to-red-700 text-white font-semibold shadow-lg hover:shadow-xl transition-all duration-300"
+                    className="flex items-center gap-1 sm:gap-2 bg-gradient-to-r from-orange-600 to-red-600 hover:from-orange-700 hover:to-red-700 text-white font-semibold shadow-lg hover:shadow-xl transition-all duration-300 text-xs sm:text-sm px-2 sm:px-4 py-1.5 sm:py-2"
                   >
-                    <LogIn className="w-4 h-4" />
-                    Login
+                    <LogIn className="w-3 h-3 sm:w-4 sm:h-4" />
+                    <span className="hidden sm:inline">Login</span>
                   </Button>
                 </>
               )}
@@ -1013,41 +1101,46 @@ export default function Home() {
       </header>
 
       {/* Hero Section */}
-      <section className="py-24 bg-gradient-to-br from-orange-50 via-white to-red-50 relative overflow-hidden">
+      <section className="py-12 sm:py-16 md:py-20 lg:py-24 bg-gradient-to-br from-orange-50 via-white to-red-50 relative overflow-hidden">
         {/* Background Elements */}
         <div className="absolute inset-0 overflow-hidden">
-          <div className="absolute -top-40 -right-40 w-80 h-80 bg-orange-200 rounded-full opacity-20 blur-3xl"></div>
-          <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-red-200 rounded-full opacity-20 blur-3xl"></div>
+          <div className="absolute -top-20 sm:-top-40 -right-20 sm:-right-40 w-40 h-40 sm:w-80 sm:h-80 bg-orange-200 rounded-full opacity-20 blur-3xl"></div>
+          <div className="absolute -bottom-20 sm:-bottom-40 -left-20 sm:-left-40 w-40 h-40 sm:w-80 sm:h-80 bg-red-200 rounded-full opacity-20 blur-3xl"></div>
         </div>
         
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
-          <Badge className="mb-8 bg-orange-100 text-orange-700 border-orange-200 px-6 py-3 text-sm font-semibold">
-            <Star className="w-4 h-4 mr-2" />
-            Premium Learning Experience
+          <Badge className="mb-4 sm:mb-6 md:mb-8 bg-orange-100 text-orange-700 border-orange-200 px-3 py-1.5 sm:px-4 sm:py-2 md:px-6 md:py-3 text-xs sm:text-sm font-semibold">
+            <Star className="w-3 h-3 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
+            <span className="hidden sm:inline">Premium Learning Experience</span>
+            <span className="sm:hidden">Premium Learning</span>
           </Badge>
           
-          <h1 className="text-6xl md:text-7xl font-bold text-orange-600 mb-8 leading-tight">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-bold text-orange-600 mb-4 sm:mb-6 md:mb-8 leading-tight px-2">
             Transform Your Future with
-            <span className="block bg-gradient-to-r from-orange-600 to-red-600 bg-clip-text text-transparent">
+            <span className="block bg-gradient-to-r from-orange-600 to-red-600 bg-clip-text text-transparent mt-1 sm:mt-2">
               AcadXL Learning
             </span>
           </h1>
           
-          <p className="text-2xl text-gray-600 max-w-4xl mx-auto mb-6 leading-relaxed">
+          <p className="text-base sm:text-lg md:text-xl lg:text-2xl text-gray-600 max-w-4xl mx-auto mb-4 sm:mb-6 leading-relaxed px-2">
             Join India's most trusted offline learning platform. Master competitive exams with 
             <span className="font-semibold text-orange-600"> Vision 2027</span>, 
             <span className="font-semibold text-orange-600"> Margdarshan</span>, and specialized programs 
             designed by industry experts.
           </p>
 
-          <p className="text-lg text-gray-500 max-w-3xl mx-auto mb-12">
-            🎯 95% Success Rate • 🏆 2,500+ Students Enrolled • 💰 Scholarship Programs Available
+          <p className="text-sm sm:text-base md:text-lg text-gray-500 max-w-3xl mx-auto mb-6 sm:mb-8 md:mb-12 px-4">
+            <span className="block sm:inline">🎯 95% Success Rate</span>
+            <span className="hidden sm:inline"> • </span>
+            <span className="block sm:inline">🏆 2,500+ Students Enrolled</span>
+            <span className="hidden sm:inline"> • </span>
+            <span className="block sm:inline">💰 Scholarship Programs Available</span>
           </p>
 
-          <div className="flex flex-col sm:flex-row gap-6 justify-center mb-16">
+          <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 justify-center mb-8 sm:mb-12 md:mb-16 px-4">
             <Button 
               size="lg"
-              className="bg-orange-600 hover:bg-orange-700 text-white px-10 py-4 text-xl font-bold rounded-2xl shadow-2xl hover:shadow-orange-500/25 transition-all duration-300 transform hover:-translate-y-1"
+              className="bg-orange-600 hover:bg-orange-700 text-white px-6 py-3 sm:px-8 sm:py-4 md:px-10 md:py-4 text-base sm:text-lg md:text-xl font-bold rounded-xl sm:rounded-2xl shadow-2xl hover:shadow-orange-500/25 transition-all duration-300 transform hover:-translate-y-1 w-full sm:w-auto"
               onClick={() => {
                 // Scroll to courses section
                 const coursesSection = document.getElementById('courses-section');
@@ -1055,27 +1148,27 @@ export default function Home() {
               }}
             >
               🚀 Start Learning Today
-              <ArrowRight className="w-6 h-6 ml-3" />
+              <ArrowRight className="w-4 h-4 sm:w-5 sm:h-6 md:w-6 md:h-6 ml-2 sm:ml-3" />
             </Button>
           </div>
 
           {/* Trust Indicators */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 max-w-4xl mx-auto">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6 md:gap-8 max-w-4xl mx-auto px-4">
             <div className="text-center">
-              <div className="text-3xl font-bold text-gray-900 mb-2">2,500+</div>
-              <div className="text-sm text-gray-600">Students Enrolled</div>
+              <div className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1 sm:mb-2">2,500+</div>
+              <div className="text-xs sm:text-sm text-gray-600">Students Enrolled</div>
             </div>
             <div className="text-center">
-              <div className="text-3xl font-bold text-gray-900 mb-2">95%</div>
-              <div className="text-sm text-gray-600">Success Rate</div>
+              <div className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1 sm:mb-2">95%</div>
+              <div className="text-xs sm:text-sm text-gray-600">Success Rate</div>
             </div>
             <div className="text-center">
-              <div className="text-3xl font-bold text-gray-900 mb-2">15+</div>
-              <div className="text-sm text-gray-600">Courses Available</div>
+              <div className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1 sm:mb-2">15+</div>
+              <div className="text-xs sm:text-sm text-gray-600">Courses Available</div>
             </div>
             <div className="text-center">
-              <div className="text-3xl font-bold text-gray-900 mb-2">500+</div>
-              <div className="text-sm text-gray-600">Scholarships Awarded</div>
+              <div className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1 sm:mb-2">500+</div>
+              <div className="text-xs sm:text-sm text-gray-600">Scholarships Awarded</div>
             </div>
           </div>
         </div>
@@ -1329,6 +1422,8 @@ export default function Home() {
         setStudentDetails({ name: '', email: '', phone: '' });
         setScholarshipAmount('');
         setPaymentType('full');
+        setGeneratedPaymentLink(null);
+        setLinkCopied(false);
       }}>
         <DialogContent className="max-w-2xl w-[95vw] max-h-[90vh] overflow-y-auto p-0 rounded-xl shadow-2xl">
           {/* Header */}
@@ -1362,82 +1457,17 @@ export default function Home() {
                       onChange={(e) => {
                         const val = e.target.value;
                         setStudentDetails(prev => ({ ...prev, email: val }));
-                        
-                        // Skip auto-fetch for Margdarshan courses - manual entry only
-                        const isMargdarshan = selectedCourse?.courseName?.toLowerCase().includes('margdarshan');
-                        
-                        if (isMargdarshan) {
-                          // For Margdarshan, don't auto-fetch - manual entry only
-                          setScholarshipLoading(false);
-                          setLearnerPercentage(null);
-                          setLearnerVerified(false);
-                          return;
-                        }
-                        
-                        // Show loading immediately if email looks valid (only for non-Margdarshan courses)
-                        if (val && val.includes('@')) {
-                          setScholarshipLoading(true);
-                          setLearnerPercentage(null);
-                          setLearnerVerified(false);
-                        }
-                        
-                        clearTimeout((window as any).__learnersDebounce);
-                        (window as any).__learnersDebounce = setTimeout(() => {
-                          fetchLearnerAndMatch(val);
-                        }, 200);
+                        // Auto-fetch disabled - scholarship must be entered manually
+                        setScholarshipLoading(false);
+                        setLearnerPercentage(null);
+                        setLearnerVerified(false);
                       }}
-                      placeholder={selectedCourse?.courseName?.toLowerCase().includes('margdarshan') 
-                        ? "Enter your email address" 
-                        : "Enter learner email to auto-fetch details"}
-                      className={`h-11 text-sm pr-10 ${learnerVerified ? 'border-green-500 focus:border-green-600' : 'border-gray-300 focus:border-orange-500'} focus:ring-orange-500`}
+                      placeholder="Enter your email address"
+                      className="h-11 text-sm border-gray-300 focus:border-orange-500 focus:ring-orange-500"
                       required
                     />
-                    {scholarshipLoading && (
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2">
-                        <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
-                      </span>
-                    )}
-                    {!scholarshipLoading && learnerVerified && (
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-green-600" aria-label="verified">
-                        ✓
-                      </span>
-                    )}
                   </div>
-                  {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
-                    <>
-                      {scholarshipLoading && (
-                        <p className="text-xs text-blue-600 flex items-center gap-1">
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          Fetching learner data and test scores...
-                        </p>
-                      )}
-                      {!scholarshipLoading && (
-                        <p className="text-xs text-gray-500">Email add karte hi naam, mobile, test score aur scholarship auto-fill ho jayegi.</p>
-                      )}
-                      <div className="mt-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => fetchLearnerAndMatch(studentDetails.email)}
-                          disabled={!studentDetails.email || scholarshipLoading}
-                          className="text-xs"
-                        >
-                          {scholarshipLoading ? (
-                            <>
-                              <Loader2 className="w-3 h-3 mr-1 animate-spin" />
-                              Fetching...
-                            </>
-                          ) : (
-                            '🔄 Re-fetch Data'
-                          )}
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                  {selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
-                    <p className="text-xs text-gray-500">Please enter your details manually. Auto-fetch is not available for this course.</p>
-                  )}
+                  <p className="text-xs text-gray-500">Please enter all details manually. Scholarship percentage must be entered by admin.</p>
                 </div>
 
                 {/* Editable fields (can be auto-filled or manually entered) */}
@@ -1467,58 +1497,19 @@ export default function Home() {
                   <div className="space-y-2 md:col-span-2">
                     <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">
                       Scholarship Percentage (%)
-                      {learnerPercentage && learnerPercentage !== 'N/A' && (
-                        <span className="ml-2 text-xs text-gray-500">(Auto-filled - Read only)</span>
-                      )}
                     </Label>
-                    <div className="relative">
-                      <Input 
-                        id="scholarship" 
-                        type="number" 
-                        value={scholarshipAmount} 
-                        onChange={(e) => setScholarshipAmount(e.target.value)} 
-                        placeholder={scholarshipLoading ? "Fetching test score..." : "Auto-filled from test score"}
-                        className={`h-11 text-sm pr-10 ${
-                          learnerPercentage && learnerPercentage !== 'N/A' 
-                            ? 'bg-green-50 cursor-not-allowed' 
-                            : ''
-                        }`}
-                        min="0" 
-                        max="100" 
-                        step="1"
-                        disabled={scholarshipLoading || (learnerPercentage !== null && learnerPercentage !== 'N/A')}
-                        readOnly={learnerPercentage !== null && learnerPercentage !== 'N/A'}
-                      />
-                      <>
-                        {scholarshipLoading && (
-                          <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                            <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
-                          </div>
-                        )}
-                        {!scholarshipLoading && learnerPercentage && learnerPercentage !== 'N/A' && (
-                          <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                            <CheckCircle className="w-4 h-4 text-green-500" />
-                          </div>
-                        )}
-                      </>
-                    </div>
-                    <>
-                      {scholarshipLoading && (
-                        <div className="text-xs text-blue-600 flex items-center gap-1">
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          Fetching test score from database...
-                        </div>
-                      )}
-                      {!scholarshipLoading && learnerPercentage && (
-                        <div className="text-xs text-gray-600">
-                          {learnerPercentage === 'N/A' ? (
-                            <span className="text-orange-600">⚠️ No test score found for this email</span>
-                          ) : (
-                            <span className="text-green-600">✅ Test score found: {learnerPercentage} {lastMatchedReportTest && `(from ${lastMatchedReportTest})`}</span>
-                          )}
-                        </div>
-                      )}
-                    </>
+                    <Input 
+                      id="scholarship" 
+                      type="number" 
+                      value={scholarshipAmount} 
+                      onChange={(e) => setScholarshipAmount(e.target.value)} 
+                      placeholder="Enter scholarship percentage manually (0-100)"
+                      className="h-11 text-sm border-gray-300 focus:border-orange-500 focus:ring-orange-500"
+                      min="0" 
+                      max="100" 
+                      step="1"
+                    />
+                    <p className="text-xs text-gray-500">Scholarship percentage must be entered manually by admin. Auto-fetch from tests is disabled.</p>
                   </div>
                 )}
               </div>
@@ -1601,14 +1592,6 @@ export default function Home() {
             {selectedCourse && (
               <div className="bg-gradient-to-br from-gray-50 to-slate-50 rounded-xl border-2 border-gray-200 p-5">
                 <h3 className="text-lg font-bold text-gray-900 mb-1">Payment Summary</h3>
-                {learnerPercentage && (
-                  <p className="text-sm text-gray-700 mb-3">
-                    Learner Score: <span className="font-bold text-orange-600">{learnerPercentage}</span>
-                    {lastMatchedReportTest ? (
-                      <span className="text-gray-500"> (Test: {lastMatchedReportTest})</span>
-                    ) : null}
-                  </p>
-                )}
                 
                 <div className="space-y-3">
                   {/* Hide Registration Fee and Remaining Amount for Margdarshan courses */}
@@ -1655,8 +1638,66 @@ export default function Home() {
               </div>
             )}
 
+            {/* Generated Payment Link Display */}
+            {generatedPaymentLink && (
+              <div className="bg-green-50 border-2 border-green-300 rounded-lg p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <CheckCircle className="w-5 h-5 text-green-600" />
+                  <h3 className="font-semibold text-green-900">Shareable Payment Link Generated!</h3>
+                </div>
+                <div className="bg-white border border-green-200 rounded-lg p-3 space-y-2">
+                  <Label className="text-xs text-gray-600 block">Payment Link:</Label>
+                  {/* Clickable shortened link */}
+                  <div 
+                    onClick={() => window.open(generatedPaymentLink.url, '_blank')}
+                    className="flex items-center gap-2 p-2 bg-blue-50 hover:bg-blue-100 rounded-md cursor-pointer transition-colors border border-blue-200"
+                  >
+                    <Link2 className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                    <span className="font-mono text-sm text-blue-700 truncate flex-1">
+                      {generatedPaymentLink.url.length > 60 
+                        ? `${generatedPaymentLink.url.substring(0, 30)}...${generatedPaymentLink.url.substring(generatedPaymentLink.url.length - 30)}`
+                        : generatedPaymentLink.url
+                      }
+                    </span>
+                    <span className="text-xs text-blue-600 font-medium flex-shrink-0">Click to Open</span>
+                  </div>
+                  {/* Action buttons */}
+                  <div className="flex items-center gap-2">
+                    <Button
+                      onClick={copyPaymentLinkToClipboard}
+                      variant="outline"
+                      size="sm"
+                      className="flex-1"
+                    >
+                      {linkCopied ? (
+                        <>
+                          <Check className="w-4 h-4 mr-2 text-green-600" />
+                          Copied!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4 mr-2" />
+                          Copy Link
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      onClick={() => window.open(generatedPaymentLink.url, '_blank')}
+                      variant="default"
+                      size="sm"
+                      className="flex-1 bg-blue-600 hover:bg-blue-700"
+                    >
+                      <Share2 className="w-4 h-4 mr-2" />
+                      Open Link
+                    </Button>
+                  </div>
+                </div>
+                <p className="text-xs text-green-700">Share this link with the student to complete payment. Amount: ₹{formatCurrency(generatedPaymentLink.amount).replace('₹', '')}</p>
+              </div>
+            )}
+
             {/* Action Buttons */}
-            <div className="flex gap-3 pt-2">
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <Button
                 variant="outline"
                 className="flex-1 h-12 text-base font-semibold border-2 border-gray-300 hover:bg-gray-100 text-gray-700 rounded-lg"
@@ -1665,9 +1706,28 @@ export default function Home() {
                   setStudentDetails({ name: '', email: '', phone: '' });
                   setScholarshipAmount('');
                   setPaymentType('full');
+                  setGeneratedPaymentLink(null);
                 }}
               >
                 Cancel
+              </Button>
+              <Button
+                variant="outline"
+                className="flex-1 h-12 text-base font-semibold border-2 border-blue-500 hover:bg-blue-50 text-blue-600 rounded-lg"
+                onClick={handleGeneratePaymentLink}
+                disabled={generatingPaymentLink || !studentDetails.name || !studentDetails.email || !studentDetails.phone}
+              >
+                {generatingPaymentLink ? (
+                  <>
+                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                    Generating...
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-5 h-5 mr-2" />
+                    Generate Shareable Link
+                  </>
+                )}
               </Button>
               <Button
                 className="flex-1 h-12 text-base font-bold bg-orange-600 hover:bg-orange-700 text-white rounded-lg shadow-md hover:shadow-lg transition-all"

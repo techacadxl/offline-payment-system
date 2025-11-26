@@ -7,6 +7,7 @@ const razorpay = new Razorpay({
 });
 
 export async function POST(request: NextRequest) {
+
   try {
     const { amount, currency, receipt, notes } = await request.json();
 

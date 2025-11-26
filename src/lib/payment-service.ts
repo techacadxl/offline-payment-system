@@ -30,14 +30,17 @@ export class RazorpayService {
       });
 
       if (!response.ok) {
-        throw new Error('Failed to create order');
+        const errorData = await response.json().catch(() => ({}));
+        const errorMessage = errorData.details || errorData.error || 'Failed to create order';
+        console.error('❌ Razorpay API Error:', errorData);
+        throw new Error(errorMessage);
       }
 
       const order = await response.json();
       return order;
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error creating Razorpay order:', error);
-      throw new Error('Failed to create payment order');
+      throw error instanceof Error ? error : new Error('Failed to create payment order');
     }
   }
 

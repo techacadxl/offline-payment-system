@@ -1,7 +1,19 @@
 // Razorpay Configuration
+const keyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || 'rzp_live_RXHefST2ps3VXs';
+const keySecret = process.env.RAZORPAY_KEY_SECRET || 'DYaaEURKVIn22ydQrKWME39P';
+
+if (process.env.NODE_ENV !== 'production') {
+  if (!keyId) {
+    console.warn('[Razorpay] NEXT_PUBLIC_RAZORPAY_KEY_ID is not set.');
+  }
+  if (!keySecret) {
+    console.warn('[Razorpay] RAZORPAY_KEY_SECRET is not set.');
+  }
+}
+
 export const RAZORPAY_CONFIG = {
-  key_id: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_live_RXHefST2ps3VXs",
-  key_secret: process.env.RAZORPAY_KEY_SECRET || "DYaaEURKVIn22ydQrKWME39P",
+  key_id: keyId,
+  key_secret: keySecret,
   currency: "INR",
 };
 

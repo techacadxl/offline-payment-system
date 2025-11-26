@@ -43,7 +43,11 @@ import {
   X as XIcon,
   Upload,
   Loader2,
-  RefreshCw
+  RefreshCw,
+  Link2,
+  Copy,
+  Check,
+  Share2
 } from "lucide-react";
 
 interface PaymentRecord {
@@ -148,6 +152,24 @@ export default function AdminEnrollmentDashboard() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [importedStudents, setImportedStudents] = useState<any[]>([]);
   const [loadingStudents, setLoadingStudents] = useState(false);
+  
+  // Payment Link Generator states
+  const [paymentLinkForm, setPaymentLinkForm] = useState({
+    courseId: '',
+    studentName: '',
+    studentEmail: '',
+    studentPhone: '',
+    scholarshipPercentage: '0',
+    paymentType: 'full' as 'full' | 'registration',
+  });
+  const [generatedLink, setGeneratedLink] = useState<{
+    id: string;
+    short_url: string;
+    amount: number;
+    status: string;
+  } | null>(null);
+  const [generatingLink, setGeneratingLink] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   // Convert imported students to Student format and combine with useMemo
   // Moved here to maintain consistent hook order (before useEffect)
@@ -2332,6 +2354,282 @@ export default function AdminEnrollmentDashboard() {
               </CardContent>
             </Card>
           </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderPaymentLinkGenerator = () => {
+    const selectedCourse = courses.find(c => c.id === paymentLinkForm.courseId);
+    
+    // Calculate final amount
+    const calculateAmount = () => {
+      if (!selectedCourse) return 0;
+      const basePrice = selectedCourse.price || 0;
+      const scholarshipPercent = parseFloat(paymentLinkForm.scholarshipPercentage) || 0;
+      
+      let amount = basePrice;
+      if (paymentLinkForm.paymentType === 'registration') {
+        amount = selectedCourse.registrationFee !== null && selectedCourse.registrationFee !== undefined && selectedCourse.registrationFee > 0
+          ? selectedCourse.registrationFee
+          : basePrice;
+      }
+      
+      const discount = (amount * scholarshipPercent) / 100;
+      return Math.max(0, amount - discount);
+    };
+
+    const handleGenerateLink = async () => {
+      if (!selectedCourse || !paymentLinkForm.studentName || !paymentLinkForm.studentEmail || !paymentLinkForm.studentPhone) {
+        alert('Please fill in all required fields');
+        return;
+      }
+
+      setGeneratingLink(true);
+      try {
+        const amount = calculateAmount();
+        const response = await fetch('/api/razorpay/create-payment-link', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            amount: amount,
+            currency: 'INR',
+            description: `Payment for ${selectedCourse.courseName}`,
+            studentName: paymentLinkForm.studentName,
+            studentEmail: paymentLinkForm.studentEmail,
+            studentPhone: paymentLinkForm.studentPhone,
+            courseId: selectedCourse.id,
+            courseName: selectedCourse.courseName,
+            scholarshipPercentage: paymentLinkForm.scholarshipPercentage,
+            paymentType: paymentLinkForm.paymentType,
+          }),
+        });
+
+        const data = await response.json();
+        if (data.success) {
+          setGeneratedLink(data.paymentLink);
+          setLinkCopied(false);
+        } else {
+          alert(data.error || 'Failed to generate payment link');
+        }
+      } catch (error: any) {
+        console.error('Error generating payment link:', error);
+        alert('Failed to generate payment link. Please try again.');
+      } finally {
+        setGeneratingLink(false);
+      }
+    };
+
+    const copyToClipboard = () => {
+      if (generatedLink?.short_url) {
+        navigator.clipboard.writeText(generatedLink.short_url);
+        setLinkCopied(true);
+        setTimeout(() => setLinkCopied(false), 2000);
+      }
+    };
+
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-2xl font-bold text-gray-900 mb-2">Generate Payment Link</h2>
+          <p className="text-gray-600">Create a shareable payment link for students to complete their course payment.</p>
+        </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Payment Link Details</CardTitle>
+            <CardDescription>Fill in the course and student information to generate a payment link</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Select Course *</Label>
+                <Select
+                  value={paymentLinkForm.courseId}
+                  onValueChange={(value) => setPaymentLinkForm(prev => ({ ...prev, courseId: value }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Choose a course" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {courses.map((course) => (
+                      <SelectItem key={course.id} value={course.id}>
+                        {course.courseName} - ₹{formatCurrency(course.price)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Payment Type *</Label>
+                <Select
+                  value={paymentLinkForm.paymentType}
+                  onValueChange={(value: 'full' | 'registration') => setPaymentLinkForm(prev => ({ ...prev, paymentType: value }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="full">Full Payment</SelectItem>
+                    <SelectItem value="registration">Registration Fee</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Student Name *</Label>
+                <Input
+                  value={paymentLinkForm.studentName}
+                  onChange={(e) => setPaymentLinkForm(prev => ({ ...prev, studentName: e.target.value }))}
+                  placeholder="Enter student name"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label>Student Email *</Label>
+                <Input
+                  type="email"
+                  value={paymentLinkForm.studentEmail}
+                  onChange={(e) => setPaymentLinkForm(prev => ({ ...prev, studentEmail: e.target.value }))}
+                  placeholder="student@example.com"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label>Student Phone *</Label>
+                <Input
+                  type="tel"
+                  value={paymentLinkForm.studentPhone}
+                  onChange={(e) => setPaymentLinkForm(prev => ({ ...prev, studentPhone: e.target.value }))}
+                  placeholder="10-digit phone number"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label>Scholarship Percentage (%)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={paymentLinkForm.scholarshipPercentage}
+                  onChange={(e) => setPaymentLinkForm(prev => ({ ...prev, scholarshipPercentage: e.target.value }))}
+                  placeholder="0"
+                />
+              </div>
+            </div>
+
+            {selectedCourse && (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                <div className="flex justify-between items-center">
+                  <span className="font-medium text-gray-700">Final Amount:</span>
+                  <span className="text-2xl font-bold text-blue-600">
+                    ₹{formatCurrency(calculateAmount())}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <Button
+              onClick={handleGenerateLink}
+              disabled={generatingLink || !selectedCourse || !paymentLinkForm.studentName || !paymentLinkForm.studentEmail || !paymentLinkForm.studentPhone}
+              className="w-full bg-blue-600 hover:bg-blue-700"
+            >
+              {generatingLink ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Generating Link...
+                </>
+              ) : (
+                <>
+                  <Link2 className="w-4 h-4 mr-2" />
+                  Generate Payment Link
+                </>
+              )}
+            </Button>
+          </CardContent>
+        </Card>
+
+        {generatedLink && (
+          <Card className="border-green-500 bg-green-50">
+            <CardHeader>
+              <CardTitle className="text-green-700">Payment Link Generated Successfully!</CardTitle>
+              <CardDescription>Share this link with the student to complete payment</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="bg-white border border-green-300 rounded-lg p-4">
+                <div className="flex items-center gap-2 mb-2">
+                  <Label className="text-sm font-semibold text-gray-700">Payment Link:</Label>
+                  <Badge variant={generatedLink.status === 'paid' ? 'default' : 'secondary'}>
+                    {generatedLink.status}
+                  </Badge>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={generatedLink.short_url}
+                    readOnly
+                    className="font-mono text-sm bg-gray-50"
+                  />
+                  <Button
+                    onClick={copyToClipboard}
+                    variant="outline"
+                    size="sm"
+                    className="flex-shrink-0"
+                  >
+                    {linkCopied ? (
+                      <>
+                        <Check className="w-4 h-4 mr-2 text-green-600" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 mr-2" />
+                        Copy
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    onClick={() => window.open(generatedLink.short_url, '_blank')}
+                    variant="outline"
+                    size="sm"
+                    className="flex-shrink-0"
+                  >
+                    <Share2 className="w-4 h-4 mr-2" />
+                    Open
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 text-sm">
+                <div>
+                  <span className="text-gray-600">Amount:</span>
+                  <span className="font-semibold ml-2">₹{formatCurrency(generatedLink.amount)}</span>
+                </div>
+                <div>
+                  <span className="text-gray-600">Link ID:</span>
+                  <span className="font-mono text-xs ml-2">{generatedLink.id}</span>
+                </div>
+              </div>
+
+              <Button
+                onClick={() => {
+                  setGeneratedLink(null);
+                  setPaymentLinkForm({
+                    courseId: '',
+                    studentName: '',
+                    studentEmail: '',
+                    studentPhone: '',
+                    scholarshipPercentage: '0',
+                    paymentType: 'full',
+                  });
+                }}
+                variant="outline"
+                className="w-full"
+              >
+                Generate New Link
+              </Button>
+            </CardContent>
+          </Card>
         )}
       </div>
     );

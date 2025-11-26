@@ -7,6 +7,8 @@ const razorpay = new Razorpay({
   key_secret: process.env.RAZORPAY_KEY_SECRET || 'DYaaEURKVIn22ydQrKWME39P',
 });
 
+const keySecret = process.env.RAZORPAY_KEY_SECRET || 'DYaaEURKVIn22ydQrKWME39P';
+
 export async function POST(request: NextRequest) {
   try {
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = await request.json();
@@ -14,7 +16,7 @@ export async function POST(request: NextRequest) {
     // Create signature
     const body = razorpay_order_id + "|" + razorpay_payment_id;
     const expectedSignature = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET || 'DYaaEURKVIn22ydQrKWME39P')
+      .createHmac("sha256", keySecret)
       .update(body.toString())
       .digest("hex");
 
