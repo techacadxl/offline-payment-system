@@ -1,11 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { db } from '@/lib/firebase';
+import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 const PAYMENT_LINK_SECRET =
   process.env.PAYMENT_LINK_SECRET ||
   'acadxl-share-secret';
 
 const TOKEN_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+// Generate a short random ID (6-8 characters)
+const generateShortId = (): string => {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let shortId = '';
+  for (let i = 0; i < 8; i++) {
+    shortId += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return shortId;
+};
 
 interface ShareablePayload {
   studentDetails: {
@@ -99,12 +111,53 @@ export async function POST(request: NextRequest) {
     };
 
     const token = encodeToken(payload);
-    const shareUrl = `${origin}/share/${token}`;
+    
+    // Generate a short ID and store mapping in Firestore
+    let shortId = generateShortId();
+    let attempts = 0;
+    const maxAttempts = 10;
+    
+    // Ensure short ID is unique
+    while (attempts < maxAttempts) {
+      const shortIdDoc = await getDoc(doc(db, 'paymentLinks', shortId));
+      if (!shortIdDoc.exists()) {
+        break; // Short ID is available
+      }
+      shortId = generateShortId();
+      attempts++;
+    }
+    
+    if (attempts >= maxAttempts) {
+      console.error('Failed to generate unique short ID after', maxAttempts, 'attempts');
+      // Fallback to using full token
+      const shareUrl = `${origin}/share/${token}`;
+      return NextResponse.json({
+        success: true,
+        url: shareUrl,
+        token,
+        shortId: null,
+        expiresAt: payload.expiresAt,
+      });
+    }
+    
+    // Store the mapping in Firestore
+    await setDoc(doc(db, 'paymentLinks', shortId), {
+      fullToken: token,
+      expiresAt: payload.expiresAt,
+      createdAt: serverTimestamp(),
+      studentEmail: studentDetails.email,
+      courseId: courseDetails.id,
+      amount: amount,
+    });
+    
+    // Use short ID for the URL
+    const shareUrl = `${origin}/share/${shortId}`;
 
     return NextResponse.json({
       success: true,
       url: shareUrl,
       token,
+      shortId,
       expiresAt: payload.expiresAt,
     });
   } catch (error: any) {
@@ -122,14 +175,46 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   try {
     const token = request.nextUrl.searchParams.get('token');
-    if (!token) {
+    const shortId = request.nextUrl.searchParams.get('shortId');
+    
+    let fullToken = token;
+    
+    // If shortId is provided, look up the full token from Firestore
+    if (shortId && !token) {
+      const shortIdDoc = await getDoc(doc(db, 'paymentLinks', shortId));
+      if (!shortIdDoc.exists()) {
+        return NextResponse.json(
+          { error: 'Payment link not found' },
+          { status: 404 }
+        );
+      }
+      
+      const linkData = shortIdDoc.data();
+      
+      // Check if link has expired
+      const expiresAt = linkData.expiresAt;
+      if (expiresAt) {
+        // Handle Firestore Timestamp or number
+        const expiryTime = expiresAt.toMillis ? expiresAt.toMillis() : expiresAt;
+        if (Date.now() > expiryTime) {
+          return NextResponse.json(
+            { error: 'Payment link has expired' },
+            { status: 410 }
+          );
+        }
+      }
+      
+      fullToken = linkData.fullToken;
+    }
+    
+    if (!fullToken) {
       return NextResponse.json(
-        { error: 'Token is required' },
+        { error: 'Token or shortId is required' },
         { status: 400 }
       );
     }
 
-    const data = decodeToken(token);
+    const data = decodeToken(fullToken);
     const { payload, signature } = data;
 
     if (!verifySignature(payload, signature)) {

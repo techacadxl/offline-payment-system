@@ -53,7 +53,14 @@ export default function SharePaymentPage({
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const response = await fetch(`/api/shareable-payment-link?token=${token}`);
+        // Check if token is a short ID (8 chars or less) or full token
+        const isShortId = token.length <= 8 && /^[A-Za-z0-9]+$/.test(token);
+        
+        const url = isShortId 
+          ? `/api/shareable-payment-link?shortId=${token}`
+          : `/api/shareable-payment-link?token=${token}`;
+        
+        const response = await fetch(url);
         const result = await response.json();
         if (!response.ok || !result.success) {
           throw new Error(result.error || 'Invalid or expired payment link');
