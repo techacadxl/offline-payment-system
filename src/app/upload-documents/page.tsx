@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { storage } from '@/lib/firebase';
@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Loader2, Upload, CheckCircle2, XCircle, Image as ImageIcon } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 
-export default function UploadDocumentsPage() {
+function UploadDocumentsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const admissionId = searchParams.get('admissionId');
@@ -305,6 +305,27 @@ export default function UploadDocumentsPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+export default function UploadDocumentsPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen bg-gradient-to-br from-orange-50 via-white to-red-50 py-10 px-4">
+        <div className="max-w-3xl mx-auto">
+          <Card>
+            <CardContent className="pt-6">
+              <div className="text-center">
+                <Loader2 className="w-8 h-8 animate-spin text-orange-600 mx-auto" />
+                <p className="mt-4 text-gray-600">Loading...</p>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    }>
+      <UploadDocumentsContent />
+    </Suspense>
   );
 }
 
