@@ -78,6 +78,8 @@ export default function Home() {
   const [lastMatchedReportTest, setLastMatchedReportTest] = useState<string | null>(null);
   const [learnerVerified, setLearnerVerified] = useState(false);
   const [scholarshipLoading, setScholarshipLoading] = useState(false);
+  const [hasPaidRegistration, setHasPaidRegistration] = useState(false);
+  const [totalRegistrationPaid, setTotalRegistrationPaid] = useState(0);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
   const [successData, setSuccessData] = useState<{
@@ -102,6 +104,46 @@ export default function Home() {
       setScholarshipLoading(false);
     }
   }, [selectedCourse]);
+
+  // Check if student has already paid registration fee
+  useEffect(() => {
+    const checkPaymentStatus = async () => {
+      // Only check if we have valid course ID and email
+      if (!selectedCourse?.id || !studentDetails.email || studentDetails.email.trim() === '') {
+        setHasPaidRegistration(false);
+        setTotalRegistrationPaid(0);
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          `/api/students/check-payment?email=${encodeURIComponent(studentDetails.email)}&courseId=${selectedCourse.id}`
+        );
+        
+        if (response.ok) {
+          const data = await response.json();
+          setHasPaidRegistration(data.hasPaidRegistration || false);
+          setTotalRegistrationPaid(data.totalRegistrationPaid || 0);
+        } else {
+          // If API returns error, silently fail and set defaults
+          setHasPaidRegistration(false);
+          setTotalRegistrationPaid(0);
+        }
+      } catch (error) {
+        // Silently handle errors - don't break the UI
+        console.error('Error checking payment status:', error);
+        setHasPaidRegistration(false);
+        setTotalRegistrationPaid(0);
+      }
+    };
+
+    // Add a small delay to avoid calling API too frequently
+    const timeoutId = setTimeout(() => {
+      checkPaymentStatus();
+    }, 500);
+
+    return () => clearTimeout(timeoutId);
+  }, [selectedCourse?.id, studentDetails.email]);
   const [documents, setDocuments] = useState({
     aadharFront: null as File | null,
     aadharBack: null as File | null,
@@ -315,8 +357,13 @@ export default function Home() {
     const scholarshipDiscount = (remainingAmount * scholarshipPercent) / 100;
     const payableRemaining = Math.max(0, remainingAmount - scholarshipDiscount);
     
-    // Total = registration fee + payable remaining amount
-    return registrationFee + payableRemaining;
+    // If registration fee has already been paid, subtract it from total
+    let totalAmount = registrationFee + payableRemaining;
+    if (hasPaidRegistration && totalRegistrationPaid > 0) {
+      totalAmount = Math.max(0, totalAmount - totalRegistrationPaid);
+    }
+    
+    return totalAmount;
   };
 
   // Calculate remaining amount after registration fee
@@ -1515,7 +1562,7 @@ export default function Home() {
                     required
                   />
                 </div>
-                {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && paymentType === 'full' && (
                   <div className="space-y-2 md:col-span-2">
                     <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">
                       Scholarship Percentage (%)
@@ -1554,7 +1601,10 @@ export default function Home() {
                           ? 'border-orange-500 bg-orange-50 shadow-md' 
                           : 'border-gray-200 hover:border-orange-300 bg-white'
                       }`}
-                      onClick={() => setPaymentType('registration')}
+                      onClick={() => {
+                        setPaymentType('registration');
+                        setScholarshipAmount(''); // Clear scholarship when selecting registration
+                      }}
                     >
                       <div className="flex items-center gap-3">
                         <input
@@ -1563,7 +1613,13 @@ export default function Home() {
                           name="paymentType"
                           value="registration"
                           checked={paymentType === 'registration'}
-                          onChange={(e) => setPaymentType(e.target.value as 'full' | 'registration')}
+                          onChange={(e) => {
+                            const newType = e.target.value as 'full' | 'registration';
+                            setPaymentType(newType);
+                            if (newType === 'registration') {
+                              setScholarshipAmount(''); // Clear scholarship when selecting registration
+                            }
+                          }}
                           className="w-5 h-5 text-orange-600"
                         />
                         <label htmlFor="registration-payment" className="flex-1 flex justify-between items-center cursor-pointer">
@@ -1616,8 +1672,8 @@ export default function Home() {
                 <h3 className="text-lg font-bold text-gray-900 mb-1">Payment Summary</h3>
                 
                 <div className="space-y-3">
-                  {/* Hide Registration Fee and Remaining Amount for Margdarshan courses */}
-                  {!selectedCourse.courseName?.toLowerCase().includes('margdarshan') && (
+                  {/* Hide Registration Fee and Remaining Amount for Margdarshan courses and registration payment */}
+                  {!selectedCourse.courseName?.toLowerCase().includes('margdarshan') && paymentType === 'full' && (
                     <>
                       <div className="flex justify-between items-center py-2">
                         <span className="text-gray-600 font-medium">Registration Fee</span>
@@ -1639,11 +1695,20 @@ export default function Home() {
                     </>
                   )}
                   
-                  {scholarshipAmount && parseFloat(scholarshipAmount) > 0 && (
+                  {paymentType === 'full' && scholarshipAmount && parseFloat(scholarshipAmount) > 0 && (
                     <div className="flex justify-between items-center py-2 bg-green-50 rounded-lg px-3 border border-green-200">
                       <span className="text-green-700 font-medium">Scholarship Discount</span>
                       <span className="font-bold text-green-600">
                         -₹{formatCurrency(calculateScholarshipDiscount(selectedCourse, scholarshipAmount)).replace('₹', '')}
+                      </span>
+                    </div>
+                  )}
+                  
+                  {paymentType === 'full' && hasPaidRegistration && totalRegistrationPaid > 0 && (
+                    <div className="flex justify-between items-center py-2 bg-blue-50 rounded-lg px-3 border border-blue-200">
+                      <span className="text-blue-700 font-medium">Registration Fee Already Paid</span>
+                      <span className="font-bold text-blue-600">
+                        -₹{formatCurrency(totalRegistrationPaid).replace('₹', '')}
                       </span>
                     </div>
                   )}

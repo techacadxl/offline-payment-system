@@ -1,4 +1,5 @@
 // Razorpay Configuration
+
 const keyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || 'rzp_live_RXHefST2ps3VXs';
 const keySecret = process.env.RAZORPAY_KEY_SECRET || 'DYaaEURKVIn22ydQrKWME39P';
 
