@@ -151,7 +151,7 @@ export default function SharePaymentPage({
 
       setPaymentSuccess(true);
       
-      // Redirect to document upload page after 2 seconds
+      // Redirect to document upload page after 3 seconds
       setTimeout(() => {
         const params = new URLSearchParams({
           admissionId: successData.admissionId || '',
@@ -160,7 +160,7 @@ export default function SharePaymentPage({
           email: data.studentDetails.email || '',
         });
         router.push(`/upload-documents?${params.toString()}`);
-      }, 2000);
+      }, 3000);
     } catch (error: any) {
       console.error('Share payment error:', error);
       alert(error.message || 'Payment failed. Please try again.');
@@ -260,7 +260,12 @@ export default function SharePaymentPage({
             </DialogTitle>
             <DialogDescription>Your payment has been processed. Welcome to AcadXL!</DialogDescription>
           </DialogHeader>
-          <Button onClick={() => router.push('/')}>Go to Home</Button>
+          <div className="flex flex-col items-center justify-center space-y-3 py-4">
+            <div className="flex items-center gap-2 text-blue-600">
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span className="font-medium">Wait, redirecting to next page...</span>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

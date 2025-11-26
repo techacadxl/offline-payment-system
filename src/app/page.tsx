@@ -694,7 +694,7 @@ export default function Home() {
             
             setPaymentSuccess(true);
             
-            // Redirect to document upload page after 2 seconds
+            // Redirect to document upload page after 3 seconds
             setTimeout(() => {
               const params = new URLSearchParams({
                 admissionId: result.admissionId || '',
@@ -703,7 +703,7 @@ export default function Home() {
                 email: studentDetails.email || '',
               });
               router.push(`/upload-documents?${params.toString()}`);
-            }, 2000);
+            }, 3000);
           } else {
             setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed.`);
             
@@ -722,6 +722,17 @@ export default function Home() {
             });
             
             setPaymentSuccess(true);
+            
+            // Redirect to document upload page after 3 seconds
+            setTimeout(() => {
+              const params = new URLSearchParams({
+                admissionId: '',
+                enrollmentId: '',
+                courseId: selectedCourse.id || '',
+                email: studentDetails.email || '',
+              });
+              router.push(`/upload-documents?${params.toString()}`);
+            }, 3000);
           }
         } catch (saveError) {
           setSuccessMessage(`🎉 Payment Successful! Your enrollment for ${selectedCourse.courseName} is confirmed.`);
@@ -741,6 +752,17 @@ export default function Home() {
           });
           
           setPaymentSuccess(true);
+          
+          // Redirect to document upload page after 3 seconds
+          setTimeout(() => {
+            const params = new URLSearchParams({
+              admissionId: '',
+              enrollmentId: '',
+              courseId: selectedCourse.id || '',
+              email: studentDetails.email || '',
+            });
+            router.push(`/upload-documents?${params.toString()}`);
+          }, 3000);
         }
 
         // Clear form after storing success data
@@ -1872,20 +1894,15 @@ export default function Home() {
 
           {/* Success Footer */}
           <div className="bg-gray-50 px-6 py-4 rounded-b-xl">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-col items-center justify-center space-y-3">
+              <div className="flex items-center gap-2 text-blue-600">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span className="font-medium">Wait, redirecting to next page...</span>
+              </div>
               <div className="text-sm text-gray-600">
                 <Shield className="w-4 h-4 inline mr-1" />
                 Secured by Razorpay
               </div>
-              <Button 
-                onClick={() => {
-                  setPaymentSuccess(false);
-                  setShowDocumentUpload(true);
-                }}
-                className="bg-green-600 hover:bg-green-700 text-white px-6"
-              >
-                Continue
-              </Button>
             </div>
           </div>
         </DialogContent>
