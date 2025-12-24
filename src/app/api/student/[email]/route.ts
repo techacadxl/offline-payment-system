@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: Promise<{ email: string }> | { email: string } }
+  { params }: { params: Promise<{ email: string }> }
 ) {
   try {
-    const resolvedParams = await Promise.resolve(params);
+    const resolvedParams = await params;
     const email = decodeURIComponent(resolvedParams.email);
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get('productId') || '694388096701e9218b635afb'; // Default QET Product ID
