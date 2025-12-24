@@ -19,14 +19,30 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const baseUrl = 'https://courses.acadxl.com';
-    const query = encodeURIComponent(JSON.stringify({ email }));
+    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://courses.acadxl.com';
+    const mid = process.env.NEXT_PUBLIC_API_MID;
+    const key = process.env.NEXT_PUBLIC_API_KEY;
+    
+    const queryJson = JSON.stringify({ email });
+    const query = encodeURIComponent(queryJson);
+    
+    console.log('📝 [SERVER] Query JSON:', queryJson);
+    console.log('🔐 [SERVER] Encoded Query:', query);
 
-    const apiUrlPrimary = `${baseUrl}/t/api/public/v1/learners?mid=acadxl1719&key=643c9714-0860-4623-a687-68361ee8eb9c&skip=${skip}&limit=${limit}&query=${query}`;
-    const apiUrlFallback = `${baseUrl}/public/v1/learners?mid=acadxl1719&key=643c9714-0860-4623-a687-68361ee8eb9c&skip=${skip}&limit=${limit}&query=${query}`;
+    if (!mid || !key) {
+      console.error('❌ [SERVER] Missing environment variables: NEXT_PUBLIC_API_MID or NEXT_PUBLIC_API_KEY');
+      return NextResponse.json(
+        { error: 'Missing API configuration' },
+        { status: 500 }
+      );
+    }
+
+    const apiUrlPrimary = `${baseUrl}/t/api/public/v1/learners?mid=${mid}&key=${key}&skip=${skip}&limit=${limit}&query=${query}`;
+    const apiUrlFallback = `${baseUrl}/public/v1/learners?mid=${mid}&key=${key}&skip=${skip}&limit=${limit}&query=${query}`;
 
     console.log('🌐 [SERVER] External API URL (primary):', apiUrlPrimary);
     console.log('🌐 [SERVER] External API URL (fallback):', apiUrlFallback);
+    console.log('🌐 [SERVER] URL Format matches expected pattern:', apiUrlFallback.includes('query=') && apiUrlFallback.includes(encodeURIComponent('{"email"')));
 
     let response = await fetch(apiUrlPrimary, { method: 'GET' });
     console.log('📡 [SERVER] Primary Response Status:', response.status, response.statusText);

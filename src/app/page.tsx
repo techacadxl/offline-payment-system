@@ -35,7 +35,7 @@ import {
   Share2
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { RazorpayService, generateReceiptId } from '@/lib/payment-service';
 import { auth, db, storage } from '@/lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -43,6 +43,7 @@ import { GoogleAuthProvider, signInWithPopup, User } from 'firebase/auth';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { NORMALIZED_ADMIN_EMAILS } from '@/lib/admin-emails';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { getScholarshipPercentage } from '@/lib/scholarship';
 
 interface Course {
   id: string;
@@ -57,12 +58,14 @@ interface Course {
   rating?: number;
   badge?: string;
   description?: string;
+  productId?: string;
 }
 
 export default function Home() {
   const router = useRouter();
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
+  const emailFetchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   
   // Enrollment state
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
@@ -396,6 +399,143 @@ export default function Home() {
     return Math.max(0, remainingAmount - scholarshipDiscount);
   };
 
+  // Fetch student data from QET API when email is entered
+  const fetchStudentData = async (email: string) => {
+    console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log('🔄 [CLIENT] fetchStudentData called');
+    console.log('📧 Email:', email);
+    console.log('📦 Selected Course:', selectedCourse?.courseName || 'NO COURSE SELECTED');
+    console.log('🆔 Course ProductId:', selectedCourse?.productId || 'NOT SET');
+    console.log('📦 Full Course Object:', selectedCourse);
+    
+    if (!email || !email.includes('@')) {
+      console.log('❌ [CLIENT] Invalid email format');
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+      return;
+    }
+
+    // Check if course is selected
+    if (!selectedCourse) {
+      console.warn('⚠️ [CLIENT] No course selected! Cannot fetch student data without course.');
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+      return;
+    }
+
+    // Skip for Margdarshan courses
+    if (selectedCourse?.courseName?.toLowerCase().includes('margdarshan')) {
+      console.log('⚠️ [CLIENT] Skipping for Margdarshan course');
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+      return;
+    }
+
+    try {
+      console.log('✅ [CLIENT] Starting API call...');
+      setScholarshipLoading(true);
+      
+      // Get productId from course or use default
+      const courseProductId = selectedCourse?.productId;
+      const productId = courseProductId || '694388096701e9218b635afb';
+      
+      console.log('🆔 [CLIENT] Course ProductId from selectedCourse:', courseProductId || 'NOT SET');
+      console.log('🆔 [CLIENT] Using ProductId (with fallback):', productId);
+      console.log('📦 [CLIENT] Selected Course Object:', {
+        id: selectedCourse?.id,
+        courseName: selectedCourse?.courseName,
+        productId: selectedCourse?.productId
+      });
+      
+      if (!courseProductId) {
+        console.warn('⚠️ [CLIENT] Course does not have productId, using default:', productId);
+        console.warn('⚠️ [CLIENT] Please add productId to course in admin dashboard');
+      } else {
+        console.log('✅ [CLIENT] Using course-specific productId:', productId);
+        console.log('✅ [CLIENT] This will fetch quizzes and reports for this specific product');
+      }
+      
+      const apiUrl = `/api/student/${encodeURIComponent(email)}?productId=${productId}`;
+      console.log('🌐 [CLIENT] API URL:', apiUrl);
+      
+      // Fetch student data with QET percentage
+      console.log('📡 [CLIENT] Making fetch request...');
+      const response = await fetch(apiUrl);
+      
+      console.log('📥 [CLIENT] Response received');
+      console.log('📊 [CLIENT] Response Status:', response.status, response.statusText);
+      console.log('📊 [CLIENT] Response OK:', response.ok);
+      
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('❌ [CLIENT] API Error Response:', errorText);
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+        setScholarshipLoading(false);
+        return;
+      }
+
+      const data = await response.json();
+      console.log('✅ [CLIENT] Response Data:', JSON.stringify(data, null, 2));
+      
+      // Auto-fill student details
+      console.log('📝 [CLIENT] Auto-filling student details...');
+      if (data.name) {
+        console.log('✅ [CLIENT] Setting name:', data.name);
+        setStudentDetails(prev => ({ ...prev, name: data.name }));
+      }
+      if (data.phone) {
+        console.log('✅ [CLIENT] Setting phone:', data.phone);
+        setStudentDetails(prev => ({ ...prev, phone: data.phone }));
+      }
+
+      // Always set QET percentage (even if 0) and calculate scholarship
+      console.log('🎓 [CLIENT] QET Percentage:', data.qetPercentage);
+      console.log('📝 [CLIENT] Quiz Title:', data.quizTitle);
+      console.log('📊 [CLIENT] Latest Report:', data.latestReport ? 'Available' : 'Not Available');
+      
+      // Always set QET percentage (even if 0)
+      if (data.qetPercentage !== undefined && selectedCourse) {
+        const qetPercentage = data.qetPercentage;
+        console.log('✅ [CLIENT] Setting QET Percentage:', qetPercentage);
+        setLearnerPercentage(qetPercentage.toString());
+        
+        // Store quiz title if available
+        if (data.quizTitle) {
+          setLastMatchedReportTest(data.quizTitle);
+          console.log('✅ [CLIENT] Quiz Title stored:', data.quizTitle);
+        }
+        
+        // Calculate scholarship percentage based on QET (even if 0)
+        const scholarshipPercent = getScholarshipPercentage(qetPercentage);
+        console.log('💰 [CLIENT] Calculated Scholarship:', scholarshipPercent + '%');
+        setScholarshipAmount(scholarshipPercent.toString());
+        
+        // Mark as verified if we got data (even if percentage is 0)
+        if (qetPercentage >= 0) {
+          setLearnerVerified(true);
+          console.log('✅ [CLIENT] Data verified and set successfully');
+        }
+      } else {
+        console.log('⚠️ [CLIENT] QET percentage not available in response');
+        setLearnerPercentage(null);
+        setScholarshipAmount('');
+        setLearnerVerified(false);
+        setLastMatchedReportTest(null);
+      }
+      
+      setScholarshipLoading(false);
+      console.log('✅ [CLIENT] fetchStudentData completed successfully');
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+    } catch (error) {
+      console.error('\n❌ [CLIENT] ERROR in fetchStudentData');
+      console.error('Error:', error);
+      console.error('Error Message:', (error as Error).message);
+      console.error('Error Stack:', (error as Error).stack);
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+      setScholarshipLoading(false);
+      setLearnerPercentage(null);
+      setScholarshipAmount('');
+      setLearnerVerified(false);
+    }
+  };
+
   // Safely compute percentage from a report payload with many possible shapes
   const calculateReportPercentage = (report: any): number => {
     // 1) Trust explicit percentage if provided
@@ -564,6 +704,13 @@ export default function Home() {
   };
 
   const handleEnrollNow = (course: Course) => {
+    console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log('🎯 [CLIENT] Course Selected');
+    console.log('📚 Course Name:', course.courseName);
+    console.log('🆔 Course ProductId:', course.productId || 'NOT SET');
+    console.log('📦 Full Course Object:', JSON.stringify(course, null, 2));
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+    
     setSelectedCourse(course);
     // For Margdarshan courses, default to full payment. For others, default to registration.
     if (course.courseName?.toLowerCase().includes('margdarshan')) {
@@ -910,7 +1057,7 @@ export default function Home() {
         if (data.courses && Array.isArray(data.courses) && data.courses.length > 0) {
           // Transform Firebase data to match our interface
           const transformedCourses = data.courses.map((course: any) => {
-            return {
+            const transformed = {
               id: course.id,
               courseName: course.courseName || 'Course Name',
               instructor: course.instructor || 'Instructor',
@@ -922,8 +1069,18 @@ export default function Home() {
               maxStudents: course.maxStudents ? Number(course.maxStudents) : 0,
               rating: course.rating || 4.5,
               badge: course.badge || 'Available',
-              description: course.description || ''
+              description: course.description || '',
+              productId: course.productId || null // Include productId from course
             };
+            
+            // Log if productId is missing
+            if (!course.productId) {
+              console.warn(`⚠️ [CLIENT] Course "${transformed.courseName}" does not have productId`);
+            } else {
+              console.log(`✅ [CLIENT] Course "${transformed.courseName}" has productId: ${course.productId}`);
+            }
+            
+            return transformed;
           });
           
           setCourses(transformedCourses);
@@ -1525,18 +1682,84 @@ export default function Home() {
                       value={studentDetails.email}
                       onChange={(e) => {
                         const val = e.target.value;
+                        console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+                        console.log('📝 [CLIENT] Email onChange - Value:', val);
                         setStudentDetails(prev => ({ ...prev, email: val }));
-                        // Auto-fetch disabled - scholarship must be entered manually
-                        setScholarshipLoading(false);
-                        setLearnerPercentage(null);
-                        setLearnerVerified(false);
+                        
+                        // Clear previous timeout
+                        if (emailFetchTimeoutRef.current) {
+                          console.log('⏱️ [CLIENT] Clearing previous timeout');
+                          clearTimeout(emailFetchTimeoutRef.current);
+                          emailFetchTimeoutRef.current = null;
+                        }
+                        
+                        // Auto-fetch student data when email is entered
+                        if (val && val.includes('@')) {
+                          console.log('✅ [CLIENT] Valid email detected');
+                          console.log('📦 [CLIENT] Selected Course:', selectedCourse?.courseName || 'NO COURSE SELECTED');
+                          console.log('🆔 [CLIENT] Course ProductId:', selectedCourse?.productId || 'NOT SET');
+                          console.log('⏱️ [CLIENT] Setting timeout for 800ms debounce...');
+                          
+                          // Debounce: wait 800ms after user stops typing
+                          emailFetchTimeoutRef.current = setTimeout(() => {
+                            console.log('\n⏰ [CLIENT] ============================================');
+                            console.log('⏰ [CLIENT] TIMEOUT TRIGGERED - Starting API Call');
+                            console.log('⏰ [CLIENT] ============================================');
+                            console.log('📧 [CLIENT] Email:', val);
+                            console.log('📦 [CLIENT] Selected Course:', selectedCourse?.courseName || 'NO COURSE');
+                            console.log('🆔 [CLIENT] ProductId:', selectedCourse?.productId || 'DEFAULT');
+                            console.log('🚀 [CLIENT] Calling fetchStudentData...');
+                            console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+                            
+                            fetchStudentData(val);
+                          }, 800);
+                        } else {
+                          console.log('⚠️ [CLIENT] Invalid email format, clearing fields');
+                          // Clear fields if email is invalid
+                          setScholarshipLoading(false);
+                          setLearnerPercentage(null);
+                          setLearnerVerified(false);
+                          setScholarshipAmount('');
+                          setLastMatchedReportTest(null);
+                          console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+                        }
+                      }}
+                      onBlur={(e) => {
+                        console.log('👋 [CLIENT] Email onBlur triggered');
+                        // Clear timeout on blur
+                        if (emailFetchTimeoutRef.current) {
+                          console.log('⏱️ [CLIENT] Clearing timeout on blur');
+                          clearTimeout(emailFetchTimeoutRef.current);
+                        }
+                        
+                        // Also fetch on blur if email is valid
+                        const val = e.target.value;
+                        console.log('📧 [CLIENT] Blur email value:', val);
+                        console.log('📦 [CLIENT] Selected Course at blur:', selectedCourse?.courseName || 'NO COURSE');
+                        if (val && val.includes('@')) {
+                          console.log('✅ [CLIENT] Valid email on blur, calling fetchStudentData');
+                          fetchStudentData(val);
+                        } else {
+                          console.log('⚠️ [CLIENT] Invalid email on blur, skipping fetch');
+                        }
                       }}
                       placeholder="Enter your email address"
                       className="h-11 text-sm border-gray-300 focus:border-orange-500 focus:ring-orange-500"
                       required
                     />
+                    {scholarshipLoading && (
+                      <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                        <Loader2 className="w-4 h-4 animate-spin text-orange-600" />
+                      </div>
+                    )}
                   </div>
-                  <p className="text-xs text-gray-500">Please enter all details manually. Scholarship percentage must be entered by admin.</p>
+                  <p className="text-xs text-gray-500">
+                    {scholarshipLoading 
+                      ? 'Fetching student data...' 
+                      : learnerVerified && learnerPercentage
+                      ? `Student found! QET: ${learnerPercentage}% - Scholarship auto-calculated.`
+                      : 'Enter email to auto-fetch student details and scholarship.'}
+                  </p>
                 </div>
 
                 {/* Editable fields (can be auto-filled or manually entered) */}
@@ -1562,23 +1785,77 @@ export default function Home() {
                     required
                   />
                 </div>
+                
+                {/* QET Percentage Field - Always visible for non-Margdarshan courses */}
+                {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && (
+                  <div className="space-y-2 md:col-span-2">
+                    <Label htmlFor="qetPercentage" className="text-sm font-medium text-gray-700">
+                      QET Test Percentage (%)
+                    </Label>
+                    <div className="relative">
+                      <Input 
+                        id="qetPercentage" 
+                        type="number" 
+                        value={learnerPercentage || ''} 
+                        placeholder="Auto-fetched from test (enter email above)"
+                        className="h-11 text-sm border-gray-300 focus:border-blue-500 focus:ring-blue-500 bg-gray-50"
+                        min="0" 
+                        max="100" 
+                        step="0.01"
+                        readOnly={true}
+                        disabled={!learnerPercentage}
+                      />
+                      {scholarshipLoading && (
+                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                          <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                        </div>
+                      )}
+                      {learnerVerified && learnerPercentage && !scholarshipLoading && (
+                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                          <CheckCircle className="w-4 h-4 text-green-600" />
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      {scholarshipLoading
+                        ? '⏳ Fetching QET percentage from test...'
+                        : learnerVerified && learnerPercentage
+                        ? `✅ Test: ${lastMatchedReportTest || 'QET'} - Auto-fetched from student's latest test attempt (${learnerPercentage}%)`
+                        : 'Enter email above to auto-fetch QET percentage from test. Manual entry is not allowed.'}
+                    </p>
+                  </div>
+                )}
+
+                {/* Scholarship Percentage Field - Only for full payment */}
                 {!selectedCourse?.courseName?.toLowerCase().includes('margdarshan') && paymentType === 'full' && (
                   <div className="space-y-2 md:col-span-2">
-                    <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">
-                      Scholarship Percentage (%)
-                    </Label>
-                    <Input 
-                      id="scholarship" 
-                      type="number" 
-                      value={scholarshipAmount} 
-                      onChange={(e) => setScholarshipAmount(e.target.value)} 
-                      placeholder="Enter scholarship percentage manually (0-100)"
-                      className="h-11 text-sm border-gray-300 focus:border-orange-500 focus:ring-orange-500"
-                      min="0" 
-                      max="100" 
-                      step="1"
-                    />
-                    <p className="text-xs text-gray-500">Scholarship percentage must be entered manually by admin. Auto-fetch from tests is disabled.</p>
+                      <Label htmlFor="scholarship" className="text-sm font-medium text-gray-700">
+                        Scholarship Percentage (%)
+                      </Label>
+                      <div className="relative">
+                        <Input 
+                          id="scholarship" 
+                          type="number" 
+                          value={scholarshipAmount} 
+                          onChange={(e) => setScholarshipAmount(e.target.value)} 
+                          placeholder="Auto-calculated from QET or enter manually (0-100)"
+                          className="h-11 text-sm border-gray-300 focus:border-orange-500 focus:ring-orange-500"
+                          min="0" 
+                          max="100" 
+                          step="1"
+                          readOnly={learnerVerified && learnerPercentage ? true : false}
+                        />
+                        {learnerVerified && learnerPercentage && (
+                          <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                            <CheckCircle className="w-4 h-4 text-green-600" />
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-xs text-gray-500">
+                        {learnerVerified && learnerPercentage
+                          ? `✅ Auto-calculated from QET: ${learnerPercentage}% → Scholarship: ${scholarshipAmount}%`
+                          : 'Scholarship will be auto-calculated based on QET percentage, or enter manually.'}
+                    </p>
                   </div>
                 )}
               </div>
@@ -1696,12 +1973,20 @@ export default function Home() {
                   )}
                   
                   {paymentType === 'full' && scholarshipAmount && parseFloat(scholarshipAmount) > 0 && (
-                    <div className="flex justify-between items-center py-2 bg-green-50 rounded-lg px-3 border border-green-200">
-                      <span className="text-green-700 font-medium">Scholarship Discount</span>
-                      <span className="font-bold text-green-600">
-                        -₹{formatCurrency(calculateScholarshipDiscount(selectedCourse, scholarshipAmount)).replace('₹', '')}
-                      </span>
-                    </div>
+                    <>
+                      <div className="flex justify-between items-center py-2 bg-blue-50 rounded-lg px-3 border border-blue-200">
+                        <span className="text-blue-700 font-medium">QET Percentage</span>
+                        <span className="font-bold text-blue-600">
+                          {learnerPercentage || 'N/A'}%
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center py-2 bg-green-50 rounded-lg px-3 border border-green-200">
+                        <span className="text-green-700 font-medium">Scholarship ({scholarshipAmount}%)</span>
+                        <span className="font-bold text-green-600">
+                          -₹{formatCurrency(calculateScholarshipDiscount(selectedCourse, scholarshipAmount)).replace('₹', '')}
+                        </span>
+                      </div>
+                    </>
                   )}
                   
                   {paymentType === 'full' && hasPaidRegistration && totalRegistrationPaid > 0 && (

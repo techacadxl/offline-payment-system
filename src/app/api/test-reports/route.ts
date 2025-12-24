@@ -12,14 +12,33 @@ export async function GET(request: NextRequest) {
       );
     }
     
-    const baseUrl = 'https://courses.acadxl.com';
+    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://courses.acadxl.com';
+    const mid = process.env.NEXT_PUBLIC_API_MID;
+    const key = process.env.NEXT_PUBLIC_API_KEY;
     const skip = searchParams.get('skip') ?? '0';
     const limit = searchParams.get('limit') ?? '100';
     
+    if (!mid || !key) {
+      console.error('❌ [Server] Missing environment variables: NEXT_PUBLIC_API_MID or NEXT_PUBLIC_API_KEY');
+      return NextResponse.json(
+        { error: 'Missing API configuration' },
+        { status: 500 }
+      );
+    }
+    
     // Try with /t/api prefix first (matches the quizzes list endpoint prefix)
-    const apiUrlPrimary = `${baseUrl}/t/api/public/v1/quizzes/${testId}/reports?mid=acadxl1719&key=643c9714-0860-4623-a687-68361ee8eb9c&skip=${skip}&limit=${limit}`;
-    // Fallback without /t/api
-    const apiUrlFallback = `${baseUrl}/public/v1/quizzes/${testId}/reports?mid=acadxl1719&key=643c9714-0860-4623-a687-68361ee8eb9c&skip=${skip}&limit=${limit}`;
+    const apiUrlPrimary = `${baseUrl}/t/api/public/v1/quizzes/${testId}/reports?mid=${mid}&key=${key}&skip=${skip}&limit=${limit}`;
+    // Fallback without /t/api (this is the correct format as per user)
+    const apiUrlFallback = `${baseUrl}/public/v1/quizzes/${testId}/reports?mid=${mid}&key=${key}&skip=${skip}&limit=${limit}`;
+    
+    console.log('🌐 [SERVER] Test Reports URL (primary):', apiUrlPrimary);
+    console.log('🌐 [SERVER] Test Reports URL (fallback):', apiUrlFallback);
+    console.log('📊 [SERVER] Reports URL breakdown:');
+    console.log('   - Endpoint: /public/v1/quizzes/' + testId + '/reports');
+    console.log('   - Test/Quiz ID:', testId);
+    console.log('   - MID:', mid);
+    console.log('   - Key:', key ? `${key.substring(0, 8)}...` : 'NOT SET');
+    console.log('   - Skip:', skip, ', Limit:', limit);
     
     let response = await fetch(apiUrlPrimary, { method: 'GET' });
     

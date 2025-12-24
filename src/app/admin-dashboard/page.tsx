@@ -93,6 +93,7 @@ interface Course {
   duration: string;
   maxStudents: number;
   status: 'active' | 'inactive';
+  productId?: string;
 }
 
 export default function AdminEnrollmentDashboard() {
@@ -132,7 +133,8 @@ export default function AdminEnrollmentDashboard() {
     description: '',
     duration: '',
     maxStudents: 0,
-    status: 'active'
+    status: 'active',
+    productId: ''
   });
   const [isAddingCourse, setIsAddingCourse] = useState(false);
   const [courseSaveStatus, setCourseSaveStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
@@ -404,7 +406,8 @@ export default function AdminEnrollmentDashboard() {
               description: newCourse.description || '',
               duration: newCourse.duration || '',
               maxStudents: newCourse.maxStudents ? Number(newCourse.maxStudents) : 0,
-              status: newCourse.status || 'active'
+              status: newCourse.status || 'active',
+              productId: newCourse.productId || null
             }
           }),
         });
@@ -475,7 +478,8 @@ export default function AdminEnrollmentDashboard() {
               description: editingCourse.description || '',
               duration: editingCourse.duration || '',
               maxStudents: editingCourse.maxStudents ? Number(editingCourse.maxStudents) : 0,
-              status: editingCourse.status || 'active'
+              status: editingCourse.status || 'active',
+              productId: editingCourse.productId || null
             }
           }),
         });
@@ -1086,6 +1090,16 @@ export default function AdminEnrollmentDashboard() {
                   placeholder="Maximum students"
                 />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="productId">Product ID</Label>
+                <Input
+                  id="productId"
+                  value={newCourse.productId || ''}
+                  onChange={(e) => setNewCourse({...newCourse, productId: e.target.value})}
+                  placeholder="Enter product ID (e.g., 694388096701e9218b635afb)"
+                />
+                <p className="text-xs text-gray-500">Product ID for QET quiz integration</p>
+              </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="description">Description</Label>
@@ -1346,6 +1360,20 @@ export default function AdminEnrollmentDashboard() {
                   />
                 </div>
               </div>
+              
+              {/* Product ID Field - Full Width */}
+              <div className="space-y-2">
+                <Label htmlFor="edit-productId">Product ID *</Label>
+                <Input
+                  id="edit-productId"
+                  value={editingCourse.productId || ''}
+                  onChange={(e) => setEditingCourse({...editingCourse, productId: e.target.value})}
+                  placeholder="Enter product ID (e.g., 694388096701e9218b635afb)"
+                  className="w-full"
+                />
+                <p className="text-xs text-gray-500">Product ID for QET quiz integration. Required for auto-fetching student data and scholarship calculation.</p>
+              </div>
+              
               <div className="space-y-2">
                 <Label htmlFor="edit-description">Description</Label>
                 <Textarea

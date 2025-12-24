@@ -37,6 +37,7 @@ export async function POST(request: NextRequest) {
       duration: courseData.duration || '',
       maxStudents: courseData.maxStudents || 0,
       status: courseData.status || 'active',
+      productId: courseData.productId || null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     });
@@ -82,6 +83,7 @@ export async function PUT(request: NextRequest) {
       duration: courseData.duration || '',
       maxStudents: courseData.maxStudents || 0,
       status: courseData.status || 'active',
+      productId: courseData.productId || null,
       updatedAt: serverTimestamp()
     });
 
